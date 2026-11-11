@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\AI\Http\Controllers\AiDocumentController;
 use App\Modules\AI\Http\Controllers\AiFeatureController;
 use App\Modules\AI\Http\Controllers\AiModelsController;
 use App\Modules\AI\Http\Controllers\AiQuestionController;
@@ -24,6 +25,9 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready', 'thro
     // Question bank: drafts and tag suggestions
     Route::post('courses/{course}/questions/generate', [AiQuestionController::class, 'generate'])->name('questions.generate');
     Route::post('courses/{course}/questions/suggest-tags', [AiQuestionController::class, 'suggestTags'])->name('questions.tags');
+
+    // Admissions: read a document and compare it with the form
+    Route::post('applications/{application}/documents/{document}/read', [AiDocumentController::class, 'readApplicationDocument'])->name('applications.documents.read');
 
     // A2: Ask CampusOS assistant
     Route::get('assistant', [AssistantController::class, 'index'])->name('assistant.index');

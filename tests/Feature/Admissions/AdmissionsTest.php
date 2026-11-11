@@ -8,7 +8,9 @@ use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Notifications\ApplicationStatusNotification;
 use App\Modules\Institution\Models\Institution;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Tests\TestCase;
 
@@ -141,6 +143,33 @@ class AdmissionsTest extends TestCase
         $this->assertSame(1, AdmissionSeat::query()->where('ulid', $cet)->value('filled'));
 
         $this->api('POST', 'applications/'.$ids[2][1].'/offer', $admin)->assertOk();
+    }
+
+    public function test_ai_reads_a_marks_card_and_flags_what_differs_from_the_form(): void
+    {
+        config(['ai.provider' => 'gemini', 'ai.fallback' => 'none', 'ai.providers.gemini.key' => 'g']);
+        ['institution' => $institution, 'admin' => $admin, 'cet' => $cet] = $this->openCycle();
+        $applicant = $this->member($institution, ['applicant'], ['name' => 'Ananya Rao']);
+        $id = $this->submittedApplication($applicant, $cet);
+        $document = $this->api('GET', 'applications/'.$id, $admin)->json('data.documents.0.id');
+
+        Http::fake(['https://generativelanguage.googleapis.com/*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => json_encode([
+            'kind' => 'marks_card', 'legible' => true, 'name' => 'RAO ANANYA', 'date_of_birth' => '2008-05-14', 'board' => 'Department of Pre-University Education, Karnataka',
+            'year_of_passing' => 2026, 'percentage' => 78.2, 'register_number' => '123456', 'notes' => 'Clear scan.',
+        ])]]]]]])]);
+
+        $result = $this->api('POST', 'ai/applications/'.$id.'/documents/'.$document.'/read', $admin)->assertOk()
+            ->assertJsonPath('data.kind', 'marks_card')->assertJsonPath('data.mismatches', 1)->json('data.fields');
+        $match = collect($result)->pluck('match', 'field')->all();
+        $this->assertSame(['name' => true, 'date_of_birth' => true, 'board' => true, 'year_of_passing' => true, 'percentage' => false, 'register_number' => null], $match);
+
+        Http::assertSent(fn (Request $r) => isset($r['contents'][0]['parts'][0]['inline_data']) && $r['contents'][0]['parts'][0]['inline_data']['mime_type'] === 'application/pdf');
+
+        // Read once per file: the second call uses the saved reading.
+        $this->api('POST', 'ai/applications/'.$id.'/documents/'.$document.'/read', $admin)->assertOk();
+        Http::assertSentCount(1);
+
+        $this->api('POST', 'ai/applications/'.$id.'/documents/'.$document.'/read', $applicant)->assertForbidden();
     }
 
     public function test_low_marks_are_ineligible_and_corrections_reopen_the_form(): void

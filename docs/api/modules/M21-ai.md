@@ -16,6 +16,7 @@ Errors: `AI_DISABLED` (404), `AI_LIMIT` (429), `AI_UNAVAILABLE` (503, provider d
 | GET | `ai/surveys/{id}/insights` | `feedback.results.view` | `summary`, `sentiment{positive,neutral,negative}`, `themes[]`, `suggestion`; refused below the anonymity minimum |
 | POST | `ai/courses/{course}/questions/generate` | `qbank.questions.contribute` on that course | `unit?`, `co_code?`, `type`, `marks`, `bloom_level`, `difficulty`, `count` 1–10, `focus?` → `questions[]` (drafts, not saved; accept with `POST courses/{course}/questions`) |
 | POST | `ai/courses/{course}/questions/suggest-tags` | `qbank.questions.contribute` on that course | `text` → `unit`, `co_code`, `bloom_level`, `difficulty`, `type`, `marks`, `reason` (unknown unit/CO become null) |
+| POST | `ai/applications/{application}/documents/{document}/read` | `admissions.applications.verify` | Gemini reads the uploaded file (JPG/PNG/WebP/PDF, ≤ 8 MB) → `kind`, `legible`, `notes`, `fields[]{field,label,typed,read,match}`, `mismatches`; cached per file |
 | GET | `ai/assistant` | `ai.assistant.use` | My conversations and the tools available to me |
 | POST | `ai/assistant/messages` | `ai.assistant.use` | `message`, `conversation_id?` → `conversation_id`, `message{role,content,tools}` |
 | GET / DELETE | `ai/assistant/conversations/{id}` | owner | Messages / delete |
