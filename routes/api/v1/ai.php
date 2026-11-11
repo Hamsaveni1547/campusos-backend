@@ -2,6 +2,7 @@
 
 use App\Modules\AI\Http\Controllers\AiFeatureController;
 use App\Modules\AI\Http\Controllers\AiModelsController;
+use App\Modules\AI\Http\Controllers\AiQuestionController;
 use App\Modules\AI\Http\Controllers\AiUsageController;
 use App\Modules\AI\Http\Controllers\AssistantController;
 use Illuminate\Support\Facades\Route;
@@ -19,6 +20,10 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready', 'thro
     Route::post('complaints/suggest-category', [AiFeatureController::class, 'suggestComplaintCategory'])->name('complaints.suggest');
     Route::get('complaints/{complaint}/triage', [AiFeatureController::class, 'triageComplaint'])->name('complaints.triage');
     Route::get('surveys/{survey}/insights', [AiFeatureController::class, 'surveyInsights'])->name('surveys.insights');
+
+    // Question bank: drafts and tag suggestions
+    Route::post('courses/{course}/questions/generate', [AiQuestionController::class, 'generate'])->name('questions.generate');
+    Route::post('courses/{course}/questions/suggest-tags', [AiQuestionController::class, 'suggestTags'])->name('questions.tags');
 
     // A2: Ask CampusOS assistant
     Route::get('assistant', [AssistantController::class, 'index'])->name('assistant.index');

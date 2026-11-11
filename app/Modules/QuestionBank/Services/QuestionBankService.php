@@ -4,7 +4,9 @@ namespace App\Modules\QuestionBank\Services;
 
 use App\Models\User;
 use App\Modules\Academics\Models\Course;
+use App\Modules\Academics\Models\FacultyAllocation;
 use App\Modules\Exams\Models\ExamSchedule;
+use App\Modules\Identity\Authorization\SystemRole;
 use App\Modules\QuestionBank\Authorization\QuestionBankPermissions;
 use App\Modules\QuestionBank\Models\PaperAccessLog;
 use App\Modules\QuestionBank\Models\PaperBlueprint;
@@ -13,6 +15,7 @@ use App\Modules\QuestionBank\Models\QuestionPaper;
 use App\Modules\QuestionBank\Models\QuestionPaperItem;
 use App\Modules\QuestionBank\Support\PaperCrypto;
 use App\Modules\QuestionBank\Support\PaperGenerator;
+use App\Shared\Authorization\DepartmentScope;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Settings\SettingsRepository;
 use Illuminate\Support\Carbon;
@@ -25,6 +28,42 @@ use Illuminate\Support\Facades\DB;
 class QuestionBankService
 {
     public function __construct(private PaperCrypto $crypto, private SettingsRepository $settings) {}
+
+    // ----- access ----------------------------------------------------------
+
+    /**
+     * A course this user may work on in the question bank, or 403.
+     */
+    public function accessibleCourse(User $user, string $ulid): Course
+    {
+        $course = Course::query()->where('ulid', $ulid)->firstOrFail();
+        $allowed = $this->allowedCourseIds($user);
+        abort_if($allowed !== null && ! in_array($course->id, $allowed, true), 403, 'You can only work on the question bank of your own courses.');
+
+        return $course;
+    }
+
+    /**
+     * Courses this user may use in the question bank: all (null) for the exam cell and admin; a HOD's department;
+     * a teacher's allocated courses.
+     *
+     * @return list<int>|null
+     */
+    public function allowedCourseIds(User $user): ?array
+    {
+        $permissions = [QuestionBankPermissions::QuestionsContribute, QuestionBankPermissions::QuestionsManage, QuestionBankPermissions::PapersSet, QuestionBankPermissions::PapersReview, QuestionBankPermissions::PapersView];
+
+        if (DepartmentScope::onlyRole($user, $permissions, SystemRole::Faculty->value)) {
+            return FacultyAllocation::query()->join('employees', 'employees.id', '=', 'faculty_allocations.employee_id')
+                ->join('offering_sections', 'offering_sections.id', '=', 'faculty_allocations.offering_section_id')
+                ->join('course_offerings', 'course_offerings.id', '=', 'offering_sections.course_offering_id')
+                ->where('employees.user_id', $user->id)->distinct()->pluck('course_offerings.course_id')->map(fn ($id): int => (int) $id)->all();
+        }
+
+        $departments = DepartmentScope::for($user, $permissions, homeDepartment: true);
+
+        return $departments === null ? null : Course::query()->whereIn('department_id', $departments)->pluck('id')->map(fn ($id): int => (int) $id)->all();
+    }
 
     // ----- questions -------------------------------------------------------
 
