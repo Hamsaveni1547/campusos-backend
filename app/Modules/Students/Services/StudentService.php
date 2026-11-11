@@ -52,7 +52,7 @@ class StudentService
      * @param  array<string, mixed>  $data  student fields; programme_id/batch_id/section_id already resolved
      * @param  list<array<string, mixed>>  $guardians
      */
-    public function create(array $account, array $data, User $actor, bool $sendInvite = true, array $guardians = []): Student
+    public function create(array $account, array $data, ?User $actor, bool $sendInvite = true, array $guardians = []): Student
     {
         $institution = $this->currentInstitution->require();
         $email = mb_strtolower(trim($account['email']));
@@ -95,8 +95,9 @@ class StudentService
 
     /**
      * Admission confirmed: create the student from the application, keeping its documents.
+     * The same login turns from candidate into student: the applicant role ends here.
      */
-    public function createFromApplication(Application $application, User $actor): Student
+    public function createFromApplication(Application $application, ?User $actor): Student
     {
         $application->loadMissing(['seat.programme', 'documents', 'user']);
         $personal = $application->personal ?? [];
@@ -120,6 +121,10 @@ class StudentService
             false,
             filled($guardian['name'] ?? null) ? [['relation' => 'guardian', 'name' => $guardian['name'], 'phone' => $guardian['phone'] ?? null, 'is_primary' => true]] : [],
         );
+
+        RoleAssignment::query()->effective()->where('user_id', $application->user_id)
+            ->whereHas('role', fn ($q) => $q->whereNull('institution_id')->where('name', SystemRole::Applicant->value))
+            ->each(fn (RoleAssignment $assignment) => $this->revokeRole->handle($assignment, null, 'Admitted as a student'));
 
         foreach ($application->documents as $document) {
             StudentDocument::query()->create([
@@ -347,7 +352,7 @@ class StudentService
         return Role::query()->whereNull('institution_id')->where('name', SystemRole::Student->value)->firstOrFail();
     }
 
-    private function giveStudentRole(User $user, User $actor): void
+    private function giveStudentRole(User $user, ?User $actor): void
     {
         $role = $this->studentRole();
 

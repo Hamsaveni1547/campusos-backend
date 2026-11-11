@@ -122,6 +122,45 @@ class AdmissionsTest extends TestCase
         Notification::assertSentTo($applicant, ApplicationStatusNotification::class);
     }
 
+    public function test_public_intake_online_fee_turns_the_candidate_into_a_student_and_usn_is_added_later(): void
+    {
+        Notification::fake();
+        ['institution' => $institution, 'admin' => $admin, 'cet' => $cet] = $this->openCycle();
+
+        $this->getJson('/api/v1/public/'.strtolower($institution->code).'/admissions')->assertOk()
+            ->assertJsonPath('data.institution.code', $institution->code)
+            ->assertJsonPath('data.cycles.0.name', 'B.E. 2026')
+            ->assertJsonPath('data.cycles.0.seats.0.available', 2);
+        $this->getJson('/api/v1/public/NOPE/admissions')->assertNotFound();
+
+        $applicant = $this->member($institution, ['applicant']);
+        $id = $this->submittedApplication($applicant, $cet);
+        $this->api('POST', 'me/applications/'.$id.'/pay', $applicant, ['method' => 'upi', 'outcome' => 'success'])->assertStatus(422)->assertJsonPath('code', 'NOT_PAYABLE');
+
+        $this->verifyAll($admin, $id);
+        $this->api('POST', 'applications/'.$id.'/complete-verification', $admin)->assertOk();
+        $this->api('POST', 'applications/'.$id.'/offer', $admin)->assertOk();
+        $this->api('POST', 'me/applications/'.$id.'/accept-offer', $applicant)->assertOk();
+
+        $this->api('POST', 'me/applications/'.$id.'/pay', $applicant, ['method' => 'upi', 'outcome' => 'failure'])->assertStatus(422)->assertJsonPath('code', 'PAYMENT_FAILED');
+        $admitted = $this->api('POST', 'me/applications/'.$id.'/pay', $applicant, ['method' => 'upi', 'outcome' => 'success'])->assertOk()
+            ->assertJsonPath('data.status', 'admitted')->json('data');
+
+        $this->assertStringStartsWith('Online SIM', $admitted['fee_reference']);
+        $this->assertSame(85000.0, (float) $admitted['fee_amount']);
+        $roles = $applicant->fresh()->roleAssignments()->effective()->with('role')->get()->pluck('role.name')->all();
+        $this->assertSame(['student'], $roles, 'the candidate role ends at admission');
+        Notification::assertSentTo($applicant, ApplicationStatusNotification::class, fn ($n) => str_contains((string) $n->remarks, $admitted['register_no']));
+
+        $this->api('POST', 'students/university-numbers', $admin, ['rows' => [
+            ['register_no' => $admitted['register_no'], 'university_no' => '1rv26cs001'],
+            ['register_no' => 'NOPE-1', 'university_no' => '1RV26CS002'],
+        ]])->assertOk()->assertJsonPath('data.saved', 1)->assertJsonPath('data.problems.0.register_no', 'NOPE-1');
+
+        $this->api('GET', 'me/student', $applicant)->assertOk()->assertJsonPath('data.university_no', '1RV26CS001');
+        $this->api('GET', 'students?filter[search]=1RV26CS001', $admin)->assertOk()->assertJsonPath('data.0.register_no', $admitted['register_no']);
+    }
+
     public function test_seats_never_go_over_the_matrix_and_withdrawal_frees_a_seat(): void
     {
         ['institution' => $institution, 'admin' => $admin, 'cet' => $cet] = $this->openCycle();

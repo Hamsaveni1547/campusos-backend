@@ -55,3 +55,11 @@ Term/course registration (needs M05 courses), certificates and transfers (later 
 ## Error codes
 
 `STUDENT_EXISTS`, `REGISTER_NO_TAKEN`, `REGISTER_NO_LOCKED`, `BATCH_MISMATCH`, `SECTION_MISMATCH`, `ROLL_NO_TAKEN`, `INVALID_STATUS`, `REASON_REQUIRED`, `REMARKS_REQUIRED`, `NO_CHANGES`, `REQUEST_PENDING`, `ALREADY_REVIEWED`, `NOT_A_STUDENT`, `PROGRAMME_INVALID`, `DOCUMENT_FILE_INVALID`, `FILE_INVALID`.
+
+## University number (USN)
+
+`university_no` is shown on every student and can be set with `PATCH students/{id}` (unique per college). It is empty at admission and filled in when the university issues it. Search (`filter[search]`) also matches it.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `students/university-numbers` | `students.records.update` | `rows[]{register_no, university_no}` (up to 1000) → `saved`, `problems[]{row, register_no, message}` for unknown register numbers or USNs already used |

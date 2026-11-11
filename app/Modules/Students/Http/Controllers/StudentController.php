@@ -65,6 +65,7 @@ class StudentController extends Controller
             ->when($request->input('filter.category'), fn ($query, $category) => $query->where('category', $category))
             ->when($request->input('filter.search'), fn ($query, $search) => $query->where(fn ($query) => $query
                 ->where('register_no', 'like', "%{$search}%")
+                ->orWhere('university_no', 'like', "%{$search}%")
                 ->orWhere('roll_no', $search)
                 ->orWhereHas('user', fn ($query) => $query->where('name', 'like', "%{$search}%")->orWhere('email', 'like', "%{$search}%"))));
 
@@ -132,15 +133,49 @@ class StudentController extends Controller
             'mobile' => ['sometimes', 'nullable', 'regex:/^\+?[0-9]{10,15}$/'],
             'admission_type' => ['sometimes', Rule::enum(Quota::class)],
             'register_no' => ['sometimes', 'string'],
+            'university_no' => ['sometimes', 'nullable', 'string', 'max:30', 'alpha_num', Rule::unique('students', 'university_no')->where('institution_id', $student->institution_id)->ignore($student->id)],
         ], $this->profileRules()));
 
         $this->students->update(
             $student,
-            $this->profileData($validated) + array_intersect_key($validated, array_flip(['admission_type', 'register_no'])),
+            $this->profileData($validated) + array_intersect_key($validated, array_flip(['admission_type', 'register_no', 'university_no'])),
             array_intersect_key($validated, array_flip(['name', 'mobile'])),
         );
 
         return $this->show($request, $student->refresh());
+    }
+
+    /**
+     * Fill in university numbers (USN) in bulk once the university issues them: `rows[]` of `register_no`, `university_no`.
+     * Unknown register numbers and numbers already used by another student are reported back, not saved.
+     */
+    public function universityNumbers(Request $request): JsonResponse
+    {
+        Gate::authorize(StudentsPermissions::RecordsUpdate);
+        $rows = $request->validate([
+            'rows' => ['required', 'array', 'min:1', 'max:1000'],
+            'rows.*.register_no' => ['required', 'string', 'max:40'],
+            'rows.*.university_no' => ['required', 'string', 'max:30', 'alpha_num'],
+        ])['rows'];
+
+        $saved = 0;
+        $problems = [];
+
+        foreach ($rows as $i => $row) {
+            $usn = strtoupper(trim($row['university_no']));
+            $student = Student::query()->where('register_no', trim($row['register_no']))->first();
+
+            if ($student === null) {
+                $problems[] = ['row' => $i + 1, 'register_no' => $row['register_no'], 'message' => 'No student with this register number.'];
+            } elseif (Student::query()->where('university_no', $usn)->whereKeyNot($student->id)->exists()) {
+                $problems[] = ['row' => $i + 1, 'register_no' => $row['register_no'], 'message' => "{$usn} already belongs to another student."];
+            } else {
+                $student->forceFill(['university_no' => $usn])->save();
+                $saved++;
+            }
+        }
+
+        return ApiResponse::data(['saved' => $saved, 'problems' => $problems]);
     }
 
     /**

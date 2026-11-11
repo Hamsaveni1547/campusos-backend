@@ -5,6 +5,9 @@ use App\Modules\Admissions\Http\Controllers\ApplicationController;
 use App\Modules\Admissions\Http\Controllers\MyApplicationController;
 use Illuminate\Support\Facades\Route;
 
+// Public: open programmes for the college's Apply page (no sign-in).
+Route::get('public/{institution}/admissions', [MyApplicationController::class, 'publicIntake'])->where('institution', '[A-Za-z0-9_-]{2,32}')->middleware('throttle:60,1')->name('public.admissions');
+
 Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->group(function (): void {
     // Applicant self-service
     Route::get('admissions/options', [MyApplicationController::class, 'options'])->name('admissions.options');
@@ -16,6 +19,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::post('me/applications/{application}/documents', [MyApplicationController::class, 'attachDocument'])->name('me.applications.documents');
     Route::post('me/applications/{application}/submit', [MyApplicationController::class, 'submit'])->name('me.applications.submit');
     Route::post('me/applications/{application}/accept-offer', [MyApplicationController::class, 'acceptOffer'])->name('me.applications.accept-offer');
+    Route::post('me/applications/{application}/pay', [MyApplicationController::class, 'pay'])->name('me.applications.pay');
     Route::post('me/applications/{application}/withdraw', [MyApplicationController::class, 'withdraw'])->name('me.applications.withdraw');
 
     // Cycles and seat matrix

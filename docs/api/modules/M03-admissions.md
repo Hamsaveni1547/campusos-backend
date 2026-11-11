@@ -51,3 +51,12 @@ The admission fee is recorded by staff (receipt reference); online payment comes
 ## Error codes
 
 `CYCLE_CLOSED`, `APPLICATION_EXISTS`, `APPLICATION_LOCKED`, `APPLICATION_INCOMPLETE`, `DOCUMENTS_MISSING`, `DOCUMENT_FILE_INVALID`, `SEAT_INVALID`, `SEAT_NOT_IN_CYCLE`, `REMARKS_REQUIRED`, `DOCUMENTS_NOT_VERIFIED`, `APPROVAL_NOT_NEEDED`, `APPROVAL_REQUIRED`, `NO_SEATS_LEFT`, `OFFER_EXPIRED`, `INVALID_STATUS`, `NO_SEATS`, `SEAT_ROW_EXISTS`, `SEATS_BELOW_FILLED`, `PROGRAMME_INVALID`, `IN_USE`.
+
+## Candidate journey additions
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `public/{institution code}/admissions` | anyone (no sign-in) | College name and open cycles with seats left, fees, dates and documents, for the public Apply page |
+| POST | `me/applications/{id}/pay` | the applicant | Simulated online admission fee after accepting the offer: `method` upi\|card\|netbanking, `outcome` success\|failure. Success confirms admission (register number, student record, applicant role removed, notification with the register number). Failure → 422 `PAYMENT_FAILED`; before acceptance → 422 `NOT_PAYABLE` |
+
+On admission (office or online) the same login becomes a student account: the applicant role is revoked by the system.

@@ -11,12 +11,17 @@ use App\Modules\Admissions\Models\AdmissionCycle;
 use App\Modules\Admissions\Models\AdmissionSeat;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Services\AdmissionService;
+use App\Modules\Institution\Models\Institution;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Files\StoredFile;
 use App\Shared\Http\ApiResponse;
+use App\Shared\Tenancy\CurrentInstitution;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 /**
  * The applicant's own applications.
@@ -32,15 +37,38 @@ class MyApplicationController extends Controller
     /**
      * Cycles taking applications now, with their programmes and quotas.
      */
-    public function openCycles(): JsonResponse
+    /**
+     * Public Apply page of a college (no sign-in): name, open cycles with programmes, seats left, fees and documents.
+     *
+     * @unauthenticated
+     */
+    public function publicIntake(string $institution, CurrentInstitution $current): JsonResponse
     {
-        $cycles = AdmissionCycle::query()
+        $college = Institution::query()->where('code', strtoupper($institution))->firstOrFail();
+        $cycles = $current->runAs($college, fn () => $this->openCycleQuery()->get()->map(fn (AdmissionCycle $cycle): array => AdmissionPresenter::cycle($cycle, withSeats: true))->values()->all());
+
+        return ApiResponse::data([
+            'institution' => ['code' => $college->code, 'name' => $college->name, 'short_name' => $college->short_name],
+            'cycles' => $cycles,
+        ]);
+    }
+
+    /**
+     * @return Builder<AdmissionCycle>
+     */
+    private function openCycleQuery(): Builder
+    {
+        return AdmissionCycle::query()
             ->with(['academicYear', 'seats.programme'])
             ->where('status', CycleStatus::Open)
             ->whereDate('opens_on', '<=', now())
             ->whereDate('closes_on', '>=', now())
-            ->orderBy('closes_on')
-            ->get();
+            ->orderBy('closes_on');
+    }
+
+    public function openCycles(): JsonResponse
+    {
+        $cycles = $this->openCycleQuery()->get();
 
         return ApiResponse::list($cycles, fn (AdmissionCycle $cycle): array => AdmissionPresenter::cycle($cycle, withSeats: true));
     }
@@ -136,6 +164,28 @@ class MyApplicationController extends Controller
     public function acceptOffer(Request $request, string $application): JsonResponse
     {
         $this->admissions->acceptOffer($this->own($request, $application), $this->user($request));
+
+        return $this->show($request, $application);
+    }
+
+    /**
+     * Pay the admission fee online (simulated gateway): `method` upi|card|netbanking, `outcome` success|failure.
+     * Success confirms the admission straight away: register number, student record, same login.
+     */
+    public function pay(Request $request, string $application): JsonResponse
+    {
+        $model = $this->own($request, $application);
+        $validated = $request->validate(['method' => ['required', Rule::in(['upi', 'card', 'netbanking'])], 'outcome' => ['required', Rule::in(['success', 'failure'])]]);
+
+        if ($model->status !== ApplicationStatus::OfferAccepted) {
+            throw new BusinessRuleException('Accept the offer before paying the admission fee.', 'NOT_PAYABLE', 422);
+        }
+
+        if ($validated['outcome'] === 'failure') {
+            throw new BusinessRuleException('The payment was declined by the bank (simulated). Nothing was charged; please try again.', 'PAYMENT_FAILED', 422);
+        }
+
+        $this->admissions->confirm($model->loadMissing('seat.programme'), null, (float) $model->seat->admission_fee, 'Online SIM'.strtoupper(Str::random(10)).' ('.$validated['method'].')');
 
         return $this->show($request, $application);
     }

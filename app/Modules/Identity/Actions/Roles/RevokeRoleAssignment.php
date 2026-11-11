@@ -18,18 +18,23 @@ class RevokeRoleAssignment
         private SecurityLogger $securityLogger,
     ) {}
 
-    public function handle(RoleAssignment $assignment, User $actor, ?string $reason = null): RoleAssignment
+    /**
+     * A null actor is the system (e.g. an applicant becoming a student after paying online).
+     */
+    public function handle(RoleAssignment $assignment, ?User $actor, ?string $reason = null): RoleAssignment
     {
         if ($assignment->revoked_at !== null) {
             throw new BusinessRuleException('This role assignment is already revoked.', 'ASSIGNMENT_ALREADY_REVOKED', 409);
         }
 
-        $this->privilegeGuard->assertCanRevoke($actor, $assignment->user, $assignment->role);
+        if ($actor !== null) {
+            $this->privilegeGuard->assertCanRevoke($actor, $assignment->user, $assignment->role);
+        }
 
         DB::transaction(function () use ($assignment, $actor, $reason): void {
             $assignment->update([
                 'revoked_at' => now(),
-                'revoked_by' => $actor->id,
+                'revoked_by' => $actor?->id,
                 'revocation_reason' => $reason,
             ]);
 

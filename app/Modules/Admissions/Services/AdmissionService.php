@@ -254,8 +254,9 @@ class AdmissionService
 
     /**
      * Admission fee received → admitted, with a register number and the Student role.
+     * $staff is null when the applicant paid online (the system confirms).
      */
-    public function confirm(Application $application, User $staff, float $feeAmount, string $feeReference): Application
+    public function confirm(Application $application, ?User $staff, float $feeAmount, string $feeReference): Application
     {
         if (! $application->status->canMoveTo(ApplicationStatus::Admitted)) {
             throw $this->invalidMove($application, ApplicationStatus::Admitted);
@@ -276,7 +277,7 @@ class AdmissionService
                 tokens: ['INST' => $institution->code, 'PROG' => preg_replace('/[^A-Z0-9]/', '', strtoupper($programme->code))],
             );
 
-            $this->move($application, ApplicationStatus::Admitted, $staff);
+            $this->move($application, ApplicationStatus::Admitted, $staff, "Welcome to {$institution->name}! Your register number is {$application->register_no}. Your account is now a student account: sign in with the same email and password.");
             $this->students->createFromApplication($application, $staff);
 
             return $application;

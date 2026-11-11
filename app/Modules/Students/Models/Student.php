@@ -22,6 +22,7 @@ use Illuminate\Support\Carbon;
  *
  * @property int $user_id
  * @property string $register_no
+ * @property string|null $university_no university seat number (USN), filled in after the university issues it
  * @property string|null $roll_no
  * @property int $programme_id
  * @property int|null $batch_id
@@ -52,7 +53,7 @@ use Illuminate\Support\Carbon;
  * @property-read StoredFile|null $photo
  */
 #[Fillable([
-    'user_id', 'register_no', 'roll_no', 'programme_id', 'batch_id', 'section_id', 'application_id', 'admission_type', 'category',
+    'user_id', 'register_no', 'university_no', 'roll_no', 'programme_id', 'batch_id', 'section_id', 'application_id', 'admission_type', 'category',
     'admitted_on', 'current_term_number', 'date_of_birth', 'gender', 'blood_group', 'nationality', 'religion', 'mother_tongue',
     'address', 'permanent_address', 'id_proof_type', 'id_proof_number', 'photo_file_id',
 ])]

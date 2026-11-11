@@ -23,6 +23,7 @@ final class StudentPresenter
             'id' => $student->ulid,
             'user_id' => $student->user->ulid,
             'register_no' => $student->register_no,
+            'university_no' => $student->university_no,
             'roll_no' => $student->roll_no,
             'name' => $student->user->name,
             'email' => $student->user->email,
