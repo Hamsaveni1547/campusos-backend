@@ -69,6 +69,7 @@ class AIServiceProvider extends ServiceProvider
             'assistant' => ['type' => 'bool', 'default' => true, 'rules' => ['boolean'], 'label' => 'Ask CampusOS chat assistant'],
             'documents' => ['type' => 'bool', 'default' => true, 'rules' => ['boolean'], 'label' => 'Reading admission documents (Gemini)'],
             'questions' => ['type' => 'bool', 'default' => true, 'rules' => ['boolean'], 'label' => 'Question drafts and tag suggestions in the question bank'],
+            'insights' => ['type' => 'bool', 'default' => true, 'rules' => ['boolean'], 'label' => '"Explain these numbers" on the home page'],
             'daily_limit_per_user' => ['type' => 'int', 'default' => 50, 'rules' => ['integer', 'min:1', 'max:1000'], 'label' => 'AI requests per person per day'],
             // Models (empty = server default). Pick them from the live list on AI usage → Models.
             'groq_fast_model' => ['type' => 'string', 'default' => '', 'rules' => ['nullable', 'string', 'max:120'], 'label' => 'Groq model for quick tasks (empty = default)'],

@@ -5,6 +5,7 @@ namespace App\Modules\AI\Http\Controllers;
 use App\Models\User;
 use App\Modules\AI\Prompts\AnnouncementWriter;
 use App\Modules\AI\Prompts\ComplaintTriage;
+use App\Modules\AI\Prompts\DashboardExplainer;
 use App\Modules\AI\Prompts\FeedbackInsights;
 use App\Modules\AI\Services\AiGateway;
 use App\Modules\Communication\Authorization\CommunicationPermissions;
@@ -14,6 +15,7 @@ use App\Modules\Feedback\Models\Complaint;
 use App\Modules\Feedback\Models\ComplaintCategory;
 use App\Modules\Feedback\Models\Survey;
 use App\Modules\Feedback\Services\FeedbackService;
+use App\Modules\Reports\Services\DashboardCards;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Http\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -144,6 +146,32 @@ class AiFeatureController extends Controller
             'themes' => collect((array) ($json['themes'] ?? []))->map(fn ($t): array => ['theme' => (string) ($t['theme'] ?? ''), 'mentions' => (int) ($t['mentions'] ?? 0), 'tone' => (string) ($t['tone'] ?? 'mixed')])->values(),
             'suggestion' => (string) ($json['suggestion'] ?? ''),
         ]);
+    }
+
+    // ----- dashboard --------------------------------------------------------
+
+    /**
+     * "Explain these numbers" for my home page: `language` en|kn → `summary`, `suggestion`, `focus`.
+     * Cached for an hour while the figures stay the same.
+     */
+    public function explainDashboard(Request $request, DashboardCards $cards, DashboardExplainer $explainer): JsonResponse
+    {
+        $language = $request->validate(['language' => ['nullable', Rule::in(['en', 'kn'])]])['language'] ?? 'en';
+        $user = $this->user($request);
+        $figures = array_values(array_filter($cards->for($user), fn (array $c): bool => $c['value'] !== null));
+
+        if ($figures === []) {
+            throw new BusinessRuleException('There are no figures on your home page to explain yet.', 'NOTHING_TO_EXPLAIN', 422);
+        }
+
+        $key = 'ai-dashboard:'.$user->id.':'.$language.':'.md5((string) json_encode($figures));
+        $answer = Cache::get($key) ?? tap((function () use ($user, $explainer, $figures, $language): array {
+            $json = (array) $this->ai->run('insights', $user, fn ($m) => $explainer->explain($m, $figures, $user->getRoleNames()->all(), $language))->json;
+
+            return ['summary' => (string) ($json['summary'] ?? ''), 'suggestion' => (string) ($json['suggestion'] ?? ''), 'focus' => (string) ($json['focus'] ?? '')];
+        })(), fn (array $a) => Cache::put($key, $a, now()->addHour()));
+
+        return ApiResponse::data(['language' => $language, ...$answer]);
     }
 
     private function authorizePublishing(Request $request): void

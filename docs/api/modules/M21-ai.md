@@ -19,6 +19,7 @@ Errors: `AI_DISABLED` (404), `AI_LIMIT` (429), `AI_UNAVAILABLE` (503, provider d
 | POST | `ai/applications/{application}/documents/{document}/read` | `admissions.applications.verify` | Gemini reads the uploaded file (JPG/PNG/WebP/PDF, ≤ 8 MB) → `kind`, `legible`, `notes`, `fields[]{field,label,typed,read,match}`, `mismatches`; cached per file |
 | GET | `ai/insights/text?months=| GET | `ai/assistant` | `ai.assistant.use` | My conversationsdepartment_id=` | `feedback.results.view` (HOD: own department, no complaints) | `pending`, `totals`, `languages`, `trend[]` by month, `departments[]`, `topics[]`, `complaints[]` by category, `teachers[]` (only with ≥ `teacher_minimum` comments) |
 | POST | `ai/insights/text/analyse` | `feedback.results.view` | Tag up to 100 new comments/complaints now → `tagged`, `pending`. Nightly: `ai:analyse-text` at 01:30 |
+| GET | `ai/dashboard/explain?language=en|kn` | signed in | My home-page figures in words → `summary`, `suggestion`, `focus`; cached 1 h while figures are unchanged |
 | GET | `ai/assistant` | `ai.assistant.use` | My conversations and the tools available to me |
 | POST | `ai/assistant/messages` | `ai.assistant.use` | `message`, `conversation_id?` → `conversation_id`, `message{role,content,tools}` |
 | GET / DELETE | `ai/assistant/conversations/{id}` | owner | Messages / delete |

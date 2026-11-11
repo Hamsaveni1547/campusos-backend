@@ -23,6 +23,8 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready', 'thro
     Route::get('complaints/{complaint}/triage', [AiFeatureController::class, 'triageComplaint'])->name('complaints.triage');
     Route::get('surveys/{survey}/insights', [AiFeatureController::class, 'surveyInsights'])->name('surveys.insights');
 
+    Route::get('dashboard/explain', [AiFeatureController::class, 'explainDashboard'])->name('dashboard.explain');
+
     // Question bank: drafts and tag suggestions
     Route::post('courses/{course}/questions/generate', [AiQuestionController::class, 'generate'])->name('questions.generate');
     Route::post('courses/{course}/questions/suggest-tags', [AiQuestionController::class, 'suggestTags'])->name('questions.tags');

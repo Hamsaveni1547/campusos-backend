@@ -73,6 +73,22 @@ class AiFeaturesTest extends TestCase
         $this->api('GET', 'ai/usage', $admin)->assertOk()->assertJsonPath('data.totals.calls', 2)->assertJsonPath('data.totals.limited', 1);
     }
 
+    public function test_dashboard_is_explained_from_my_own_figures_and_cached(): void
+    {
+        $institution = $this->institution();
+        $admin = $this->member($institution, ['institution_admin']);
+        Http::fake([self::GROQ => self::groq(['summary' => 'Things look calm today.', 'suggestion' => 'Read the latest announcements.', 'focus' => 'Unread announcements'])]);
+
+        $this->api('GET', 'ai/dashboard/explain', $admin)->assertOk()
+            ->assertJsonPath('data.summary', 'Things look calm today.')->assertJsonPath('data.focus', 'Unread announcements');
+        $this->api('GET', 'ai/dashboard/explain', $admin)->assertOk();
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r) => str_contains((string) json_encode($r['messages']), 'Unread announcements: 0') && str_contains((string) json_encode($r['messages']), 'institution_admin'));
+
+        $this->api('GET', 'ai/dashboard/explain?language=kn', $admin)->assertOk()->assertJsonPath('data.language', 'kn');
+        Http::assertSent(fn (Request $r) => str_contains((string) json_encode($r['messages']), 'Kannada'));
+    }
+
     public function test_ai_off_without_keys_and_failure_is_friendly(): void
     {
         $institution = $this->institution();
