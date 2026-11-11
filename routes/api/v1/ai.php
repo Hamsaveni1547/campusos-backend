@@ -6,6 +6,7 @@ use App\Modules\AI\Http\Controllers\AiModelsController;
 use App\Modules\AI\Http\Controllers\AiQuestionController;
 use App\Modules\AI\Http\Controllers\AiUsageController;
 use App\Modules\AI\Http\Controllers\AssistantController;
+use App\Modules\AI\Http\Controllers\TextInsightsController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready', 'throttle:30,1'])->prefix('ai')->name('ai.')->group(function (): void {
@@ -28,6 +29,10 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready', 'thro
 
     // Admissions: read a document and compare it with the form
     Route::post('applications/{application}/documents/{document}/read', [AiDocumentController::class, 'readApplicationDocument'])->name('applications.documents.read');
+
+    // Sentiment and topics across comments and complaints
+    Route::get('insights/text', [TextInsightsController::class, 'index'])->name('insights.text');
+    Route::post('insights/text/analyse', [TextInsightsController::class, 'analyse'])->name('insights.text.analyse');
 
     // A2: Ask CampusOS assistant
     Route::get('assistant', [AssistantController::class, 'index'])->name('assistant.index');

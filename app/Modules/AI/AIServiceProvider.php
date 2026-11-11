@@ -5,6 +5,7 @@ namespace App\Modules\AI;
 use App\Modules\AI\Clients\FallbackModel;
 use App\Modules\AI\Clients\GeminiClient;
 use App\Modules\AI\Clients\GroqClient;
+use App\Modules\AI\Console\AnalyseText;
 use App\Modules\AI\Contracts\LanguageModel;
 use App\Shared\Settings\SettingsRegistry;
 use App\Shared\Settings\SettingsRepository;
@@ -56,6 +57,10 @@ class AIServiceProvider extends ServiceProvider
 
     public function boot(SettingsRegistry $settings): void
     {
+        if ($this->app->runningInConsole()) {
+            $this->commands([AnalyseText::class]);
+        }
+
         $settings->register('ai', 'AI assistant', [
             'enabled' => ['type' => 'bool', 'default' => true, 'rules' => ['boolean'], 'label' => 'Use AI features (needs an API key on the server)'],
             'writing' => ['type' => 'bool', 'default' => true, 'rules' => ['boolean'], 'label' => 'Announcement writer, summaries and Kannada translation'],

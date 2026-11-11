@@ -36,24 +36,29 @@ class AiGateway
     }
 
     /**
+     * Background jobs pass no user: they are logged but not counted against anyone's daily limit.
+     *
      * @param  callable(LanguageModel): ModelReply  $call
      */
-    public function run(string $feature, User $user, callable $call): ModelReply
+    public function run(string $feature, ?User $user, callable $call): ModelReply
     {
         if (! $this->enabled($feature)) {
             throw new BusinessRuleException('This AI feature is switched off.', 'AI_DISABLED', 404);
         }
 
-        $key = 'ai-calls:'.$user->id.':'.today()->toDateString();
-        $limit = (int) $this->settings->get('ai', 'daily_limit_per_user');
+        if ($user !== null) {
+            $key = 'ai-calls:'.$user->id.':'.today()->toDateString();
+            $limit = (int) $this->settings->get('ai', 'daily_limit_per_user');
 
-        if ((int) Cache::get($key, 0) >= $limit) {
-            $this->log($feature, $user, null, 0, 'limited', 'Daily limit reached');
+            if ((int) Cache::get($key, 0) >= $limit) {
+                $this->log($feature, $user, null, 0, 'limited', 'Daily limit reached');
 
-            throw new BusinessRuleException("You have used today's {$limit} AI requests. Try again tomorrow.", 'AI_LIMIT', 429);
+                throw new BusinessRuleException("You have used today's {$limit} AI requests. Try again tomorrow.", 'AI_LIMIT', 429);
+            }
+
+            Cache::put($key, (int) Cache::get($key, 0) + 1, now()->endOfDay());
         }
 
-        Cache::put($key, (int) Cache::get($key, 0) + 1, now()->endOfDay());
         $started = hrtime(true);
 
         try {
@@ -69,11 +74,11 @@ class AiGateway
         return $reply;
     }
 
-    private function log(string $feature, User $user, ?ModelReply $reply, int $ms, string $status, ?string $error = null): void
+    private function log(string $feature, ?User $user, ?ModelReply $reply, int $ms, string $status, ?string $error = null): void
     {
         AiRequest::query()->create([
             'institution_id' => $this->institution->id(),
-            'user_id' => $user->id,
+            'user_id' => $user?->id,
             'feature' => $feature,
             'provider' => $reply === null ? (string) config('ai.provider') : $reply->provider,
             'model' => $reply?->model,
