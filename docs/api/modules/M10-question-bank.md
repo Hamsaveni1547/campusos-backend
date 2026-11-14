@@ -66,6 +66,10 @@ Every request summary carries `exam {title, date, starts_at, ends_at, scheduled}
 
 **Composing.** Places are filled in paper order. Each takes an unused question that fits its marks and constraints, preferring (1) the unit and CO of a target (for samples, the same place in the base paper; for the second slot of an either/or pair, the partner already placed, so both choices test the same thing), then (2) the units used least so far, then (3) higher setter weightage. Locked places are kept by auto-fill and by samples; samples use none of the base paper's unlocked questions.
 
+**Hand-offs** (notification `qbank.paper_setting_update`, in-app and email): a setter submits → the request creator; final paper chosen → reviewers (`qbank.papers.review` for all departments or the course department, not the person choosing); approved → the request creator and sealers (`qbank.papers.seal`); returned → the request creator with the remarks and a link to the composer, and the request reopens (`status` open, the paper back to draft); sealed → the request creator, with the time it opens for printing.
+
+A paper (`GET question-papers/{id}`) also returns `exam` for IA tests entered on the request (`id` null, `cycle` = test name), `request {id, title, status}` when built from a paper-setting request, and `can.compose` (a returned draft the user can change in the composer).
+
 ## Question form helpers
 
 | Method | Path | Who | Notes |

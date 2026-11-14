@@ -334,7 +334,10 @@ class QuestionBankController extends Controller
             'remarks' => $paper->remarks,
             'course' => ['id' => $paper->course->ulid, 'code' => $paper->course->code, 'title' => $paper->course->title],
             'blueprint' => ['id' => $paper->blueprint->ulid, 'name' => $paper->blueprint->name, 'total_marks' => $paper->blueprint->totalMarks(), 'duration_minutes' => $paper->blueprint->duration_minutes],
-            'exam' => $paper->schedule === null ? null : ['id' => $paper->schedule->ulid, 'cycle' => $paper->schedule->cycle->name, 'date' => $paper->schedule->exam_date->toDateString(), 'starts_at' => substr($paper->schedule->starts_at, 0, 5)],
+            'exam' => $paper->schedule !== null
+                ? ['id' => $paper->schedule->ulid, 'cycle' => $paper->schedule->cycle->name, 'date' => $paper->schedule->exam_date->toDateString(), 'starts_at' => substr($paper->schedule->starts_at, 0, 5)]
+                : ($paper->exam_date !== null ? ['id' => null, 'cycle' => (string) $paper->exam_title, 'date' => $paper->exam_date->toDateString(), 'starts_at' => substr((string) $paper->starts_at, 0, 5)] : null),
+            'request' => $paper->request === null ? null : ['id' => $paper->request->ulid, 'title' => $paper->request->title, 'status' => $paper->request->status],
             'release_window' => $opens === null ? null : ['opens' => $opens->toIso8601String(), 'closes' => $closes?->toIso8601String()],
             'set_by' => $paper->setter?->name,
             'approved_by' => $paper->relationLoaded('approver') ? $paper->approver?->name : null,
@@ -347,6 +350,7 @@ class QuestionBankController extends Controller
                 'seal' => $paper->status === 'approved' && $user->can(P::PapersSeal),
                 'delete' => $paper->status === 'draft' && $user->can(P::PapersSet),
                 'logs' => $user->can(P::LogsView),
+                'compose' => $paper->status === 'draft' && $paper->request !== null && $user->can(P::RequestsManage),
             ],
         ];
     }
