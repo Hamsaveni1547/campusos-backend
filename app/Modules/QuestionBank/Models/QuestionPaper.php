@@ -18,6 +18,7 @@ use Illuminate\Support\Carbon;
  * @property int|null $exam_schedule_id
  * @property int|null $paper_request_id
  * @property string|null $origin generated|manual|variant (for papers built from a paper-setting request)
+ * @property-read PaperRequest|null $request
  * @property string|null $source pool|bank: where a composed paper takes its questions from
  * @property string|null $exam_title exam not in the timetable (IA test), with exam_date, starts_at, ends_at
  * @property Carbon|null $exam_date
@@ -70,6 +71,16 @@ class QuestionPaper extends TenantModel
     public function course(): BelongsTo
     {
         return $this->belongsTo(Course::class);
+    }
+
+    /**
+     * The paper-setting request this paper was built for, if any.
+     *
+     * @return BelongsTo<PaperRequest, $this>
+     */
+    public function request(): BelongsTo
+    {
+        return $this->belongsTo(PaperRequest::class, 'paper_request_id');
     }
 
     /**

@@ -32,6 +32,7 @@ class PaperSettingTest extends TestCase
         Notification::fake();
         $institution = $this->institution();
         $admin = $this->member($institution, ['institution_admin']);
+        $examiner = $this->member($institution, ['examiner']);
         $department = $this->api('POST', 'departments', $admin, ['code' => 'CSE', 'name' => 'Computer Science'])->json('data');
         $course = $this->api('POST', 'courses', $admin, ['department_id' => $department['id'], 'code' => '21CS51', 'title' => 'DBMS', 'type' => 'theory', 'credits' => 4])->json('data.id');
         $blueprint = $this->api('POST', 'courses/'.$course.'/paper-blueprints', $admin, ['name' => 'IA paper', 'duration_minutes' => 90, 'avoid_recent_papers' => 0, 'sections' => [
@@ -128,11 +129,27 @@ class PaperSettingTest extends TestCase
         $this->assertSame(now()->addDays(10)->setTime(9, 30)->format('Y-m-d H:i'), app(QuestionBankService::class)->window($final)[0]?->format('Y-m-d H:i'));
         $this->api('GET', 'courses/'.$course.'/questions', $admin)->assertOk()->assertJsonCount(3, 'data');
         $this->api('POST', 'paper-requests/'.$request.'/build', $admin, ['mode' => 'generate'])->assertStatus(409);
+        Notification::assertSentTo($examiner, PaperSettingUpdateNotification::class, fn ($n) => str_contains($n->values['message'], 'sent 21CS51 Set') && $n->path === '/question-papers/'.$papers[0]['id']);
+        Notification::assertNotSentTo($admin, PaperSettingUpdateNotification::class, fn ($n) => str_contains($n->values['message'], 'for review'));
 
         // Printing: the paper and the answer key as PDFs, each logged; a setter cannot print.
         $this->api('GET', 'question-papers/'.$papers[0]['id'].'/pdf', $admin)->assertOk()->assertHeader('content-type', 'application/pdf');
         $this->api('GET', 'question-papers/'.$papers[0]['id'].'/answer-key.pdf', $admin)->assertOk()->assertHeader('content-type', 'application/pdf');
         $this->api('GET', 'question-papers/'.$papers[0]['id'].'/pdf', $asha)->assertForbidden();
         $this->assertSame(['viewed', 'printed', 'answer_key'], PaperAccessLog::query()->orderBy('id')->pluck('action')->all());
+
+        // The exam cell returns it: the HOD is told why, and the request reopens so the paper can be changed.
+        $move = fn (string $action, array $body = []) => $this->api('POST', 'question-papers/'.$papers[0]['id'].'/'.$action, $examiner, $body);
+        $move('review', ['approve' => false, 'remarks' => 'Q3 repeats last year.'])->assertOk();
+        Notification::assertSentTo($admin, PaperSettingUpdateNotification::class, fn ($n) => str_contains($n->values['message'], 'returned') && str_contains($n->values['message'], 'Q3 repeats last year.') && str_contains((string) $n->path, '/compose?paper='));
+        $this->api('GET', 'paper-requests/'.$request, $admin)->assertJsonPath('data.status', 'open')->assertJsonPath('data.papers.0.status', 'draft');
+
+        // Chosen again, approved (HOD told), sealed (HOD told when it opens).
+        $this->api('POST', 'paper-requests/'.$request.'/finalise', $admin, ['paper_id' => $papers[0]['id']])->assertOk()->assertJsonPath('data.status', 'finalised');
+        $move('review', ['approve' => true])->assertOk();
+        Notification::assertSentTo($admin, PaperSettingUpdateNotification::class, fn ($n) => str_contains($n->values['message'], 'approved by'));
+        $move('seal')->assertOk();
+        Notification::assertSentTo($admin, PaperSettingUpdateNotification::class, fn ($n) => str_contains($n->values['message'], 'is sealed. It can be opened for printing from'));
+
     }
 }

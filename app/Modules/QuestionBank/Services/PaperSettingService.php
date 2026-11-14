@@ -501,6 +501,8 @@ class PaperSettingService
             $request->forceFill(['status' => 'finalised', 'final_paper_id' => $paper->id])->save();
             $this->bank->submit($paper, $user);
         });
+
+        $this->bank->askForReview($paper->refresh(), $user);
     }
 
     // ----- internals --------------------------------------------------------

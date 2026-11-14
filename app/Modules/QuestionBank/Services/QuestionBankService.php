@@ -8,12 +8,14 @@ use App\Modules\Academics\Models\FacultyAllocation;
 use App\Modules\Assessment\Models\CourseOutcome;
 use App\Modules\Exams\Models\ExamSchedule;
 use App\Modules\Identity\Authorization\SystemRole;
+use App\Modules\Identity\Models\RoleAssignment;
 use App\Modules\QuestionBank\Authorization\QuestionBankPermissions;
 use App\Modules\QuestionBank\Models\PaperAccessLog;
 use App\Modules\QuestionBank\Models\PaperBlueprint;
 use App\Modules\QuestionBank\Models\Question;
 use App\Modules\QuestionBank\Models\QuestionPaper;
 use App\Modules\QuestionBank\Models\QuestionPaperItem;
+use App\Modules\QuestionBank\Notifications\PaperSettingUpdateNotification;
 use App\Modules\QuestionBank\Support\PaperCrypto;
 use App\Modules\QuestionBank\Support\PaperGenerator;
 use App\Shared\Authorization\DepartmentScope;
@@ -22,6 +24,7 @@ use App\Shared\Settings\SettingsRepository;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 
 /**
  * Question bank, paper generation, review, sealing and time-locked release.
@@ -202,9 +205,33 @@ class QuestionBankService
             throw new BusinessRuleException('Say what needs to change.', 'REMARKS_REQUIRED', 422);
         }
 
-        $paper->forceFill($approve
-            ? ['status' => 'approved', 'approved_by' => $user->id, 'approved_at' => now(), 'remarks' => $remarks]
-            : ['status' => 'draft', 'remarks' => $remarks])->save();
+        DB::transaction(function () use ($paper, $approve, $remarks, $user): void {
+            $paper->forceFill($approve
+                ? ['status' => 'approved', 'approved_by' => $user->id, 'approved_at' => now(), 'remarks' => $remarks]
+                : ['status' => 'draft', 'remarks' => $remarks])->save();
+
+            // A returned paper-setting paper goes back to the board, where it can be changed in the composer.
+            if (! $approve && $paper->request !== null) {
+                $paper->request->forceFill(['status' => 'open', 'final_paper_id' => null])->save();
+            }
+        });
+
+        $label = $this->label($paper);
+
+        if ($approve) {
+            $this->tell($this->owner($paper), $paper, "{$label} was approved by {$user->name}. It can now be sealed.");
+            $this->tell($this->holders(QuestionBankPermissions::PapersSeal, $paper)->reject(fn (User $u) => $u->is($user)), $paper, "{$label} is approved and waiting to be sealed.", 'Seal paper');
+        } else {
+            $this->tell($this->owner($paper), $paper, "{$user->name} returned {$label}: {$remarks}", $paper->request !== null ? 'Open composer' : 'Open paper', $paper->request !== null ? '/paper-setting/'.$paper->request->ulid.'/compose?paper='.$paper->ulid : null);
+        }
+    }
+
+    /**
+     * Tell the people who must act next that a paper has been chosen for review.
+     */
+    public function askForReview(QuestionPaper $paper, User $by): void
+    {
+        $this->tell($this->holders(QuestionBankPermissions::PapersReview, $paper)->reject(fn (User $u) => $u->is($by)), $paper, "{$by->name} sent {$this->label($paper)} for review.", 'Review paper');
     }
 
     /**
@@ -219,6 +246,51 @@ class QuestionBankService
             $paper->forceFill(['status' => 'sealed', 'sealed_by' => $user->id, 'sealed_at' => now(), 'encrypted_payload' => $sealed['payload'], 'wrapped_key' => $sealed['wrapped_key'], 'payload_hash' => $sealed['hash']])->save();
             $this->log($paper, $user, 'sealed', $ip);
         });
+
+        [$opens] = $this->window($paper);
+        $this->tell($this->owner($paper), $paper, "{$this->label($paper)} is sealed".($opens !== null ? '. It can be opened for printing from '.$opens->format('d M Y, H:i').'.' : '.'));
+    }
+
+    /**
+     * Users holding a permission through a current role assignment in the paper's institution, for all departments
+     * or the paper's course department.
+     *
+     * @return Collection<int, User>
+     */
+    public function holders(string $permission, QuestionPaper $paper): Collection
+    {
+        $ids = RoleAssignment::query()->withoutGlobalScopes()->effective()
+            ->where('institution_id', $paper->course->institution_id)
+            ->where(fn ($q) => $q->whereNull('department_id')->orWhere('department_id', $paper->course->department_id))
+            ->whereHas('role.permissions', fn ($q) => $q->where('name', $permission))
+            ->pluck('user_id')->unique();
+
+        return User::query()->whereIn('id', $ids)->get();
+    }
+
+    /**
+     * The person who asked for the paper (paper-setting request), else whoever submitted it.
+     */
+    private function owner(QuestionPaper $paper): ?User
+    {
+        return User::query()->find($paper->request?->created_by ?? $paper->submitted_by ?? $paper->created_by);
+    }
+
+    private function label(QuestionPaper $paper): string
+    {
+        return $paper->course->code.' Set '.$paper->set_code.($paper->request !== null ? ' ("'.$paper->request->title.'")' : '');
+    }
+
+    /**
+     * @param  User|Collection<int, User>|null  $to
+     */
+    private function tell(User|Collection|null $to, QuestionPaper $paper, string $message, string $linkText = 'Open paper', ?string $path = null): void
+    {
+        $to = $to instanceof User ? collect([$to]) : collect($to);
+
+        if ($to->isNotEmpty()) {
+            Notification::send($to, new PaperSettingUpdateNotification(['title' => $paper->request->title ?? 'Set '.$paper->set_code, 'course' => $paper->course->code, 'message' => $message], $path ?? '/question-papers/'.$paper->ulid, $linkText));
+        }
     }
 
     /**
