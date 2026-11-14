@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Timetable\Http\Controllers\CalendarFeedController;
+use App\Modules\Timetable\Http\Controllers\GeneratorController;
 use App\Modules\Timetable\Http\Controllers\ScheduleController;
 use App\Modules\Timetable\Http\Controllers\SlotTemplateController;
 use App\Modules\Timetable\Http\Controllers\TimetableController;
@@ -21,6 +22,15 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::post('timetables/{timetable}/unpublish', [TimetableController::class, 'unpublish'])->name('timetables.unpublish');
     Route::patch('timetable-entries/{timetableEntry}', [TimetableController::class, 'updateEntry'])->name('timetable-entries.update');
     Route::delete('timetable-entries/{timetableEntry}', [TimetableController::class, 'destroyEntry'])->name('timetable-entries.destroy');
+
+    // Generator, availability, locking and utilisation
+    Route::get('timetable-generations', [GeneratorController::class, 'index'])->name('timetable-generations.index');
+    Route::post('timetable-generations', [GeneratorController::class, 'store'])->middleware('throttle:10,1')->name('timetable-generations.store');
+    Route::get('timetable-generations/{generation}', [GeneratorController::class, 'show'])->name('timetable-generations.show');
+    Route::post('timetable-entries/{timetableEntry}/lock', [GeneratorController::class, 'lock'])->name('timetable-entries.lock');
+    Route::get('employees/{employee}/availability', [GeneratorController::class, 'availability'])->name('employees.availability');
+    Route::put('employees/{employee}/availability', [GeneratorController::class, 'saveAvailability'])->name('employees.availability.update');
+    Route::get('timetable-reports/utilisation', [GeneratorController::class, 'utilisation'])->name('timetable-reports.utilisation');
 
     Route::get('timetable-view/week', [ScheduleController::class, 'week'])->name('timetable-view.week');
     Route::get('timetable-view/day', [ScheduleController::class, 'day'])->name('timetable-view.day');

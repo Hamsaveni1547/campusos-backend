@@ -19,20 +19,22 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int|null $employee_id
  * @property int|null $room_id
  * @property string $component
+ * @property bool $is_locked kept as is when the generator runs again
+ * @property int|null $generation_id set when the generator placed it
  * @property-read Timetable $timetable
  * @property-read TimeSlot $slot
  * @property-read OfferingSection $class
  * @property-read Employee|null $employee
  * @property-read Room|null $room
  */
-#[Fillable(['timetable_id', 'day_of_week', 'time_slot_id', 'offering_section_id', 'employee_id', 'room_id', 'component'])]
+#[Fillable(['timetable_id', 'day_of_week', 'time_slot_id', 'offering_section_id', 'employee_id', 'room_id', 'component', 'is_locked', 'generation_id'])]
 class TimetableEntry extends TenantModel
 {
     protected string $auditLog = 'timetable';
 
     protected function casts(): array
     {
-        return ['day_of_week' => 'integer'];
+        return ['day_of_week' => 'integer', 'is_locked' => 'boolean'];
     }
 
     /**

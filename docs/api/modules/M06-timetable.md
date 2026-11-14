@@ -41,3 +41,15 @@ All routes are under `/api/v1` with a bearer token and `X-Institution`. Days are
 ## Later
 
 Automatic generation, teacher availability constraints, lab batches, iCal export, utilisation reports.
+
+## Generator (E4)
+
+Not AI: a constraint algorithm. Hard rules: no teacher, room or section double booking across every timetable of the term; teacher availability; room type (theory → classroom, lab → laboratory) and size; labs as 2 consecutive periods without a break; a teacher's daily limit. Soft rules: one theory period of a course per day, balanced daily load, labs after 12:00, department rooms first. Published timetables are skipped; locked periods are kept.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| POST | `timetable-generations` | `timetable.manage` (HOD: own department) | `term_id`, `department_id?`, `slot_template_id?` (default), `overwrite` (default true), `max_per_day` (2–8, default 5), `seed?` → `report{placed, required, quality %, duration_ms, sections[]{section, timetable_id, placed, required, unplaced[]{course, component, teacher, periods, reason}}, skipped[]}` |
+| GET | `timetable-generations`, `timetable-generations/{id}` | `timetable.manage` | Last 20 runs / one run |
+| POST | `timetable-entries/{id}/lock` | `timetable.manage` | `locked` true\|false |
+| GET / PUT | `employees/{id}/availability` | the teacher or `timetable.manage` | Grid on the default template; PUT `cells[]{day, slot_id}` = unavailable periods |
+| GET | `timetable-reports/utilisation?term_id=&type=teacher\|room&department_id=` | `timetable.view` | `capacity` (periods a week), `rows[]{name, used, percent}` |

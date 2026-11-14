@@ -3,7 +3,10 @@
 namespace Tests\Feature\Timetable;
 
 use App\Models\User;
+use App\Modules\HR\Models\Employee;
 use App\Modules\Identity\Enums\UserStatus;
+use App\Modules\Institution\Models\Room;
+use App\Modules\Timetable\Models\TimetableEntry;
 use Database\Factories\UserFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -109,6 +112,54 @@ class TimetableTest extends TestCase
 
         $this->api('POST', 'timetables/'.$ttA['id'].'/unpublish', $admin)->assertOk()->assertJsonPath('data.status', 'draft');
         $this->api('POST', 'timetables/'.$ttA['id'].'/publish', $admin)->assertOk()->assertJsonPath('data.version', 2);
+    }
+
+    public function test_generator_places_everything_without_clashes_and_respects_availability_labs_and_locks(): void
+    {
+        ['admin' => $admin, 'room' => $room, 'kavya' => $kavya, 'ravi' => $ravi, 'classes' => $classes, 'slots' => $slots, 'ttA' => $ttA, 'term' => $term] = $this->campus();
+        $kavyaUser = $this->activate('kavya@example.edu');
+        $raviUser = $this->activate('ravi@example.edu');
+        $lab = $this->api('POST', 'rooms', $admin, ['code' => 'L-201', 'type' => 'laboratory', 'capacity' => 30])->json('data');
+        $this->api('POST', 'offering-sections/'.$classes['aiA'].'/allocations', $admin, ['employee_id' => $ravi['id'], 'component' => 'lab', 'weekly_hours' => 2])->assertSuccessful();
+
+        // Kavya is not available on Mondays; one DBMS-A period on Tuesday P3 is fixed and locked.
+        $this->api('PUT', 'employees/'.$kavya['id'].'/availability', $raviUser, ['cells' => []])->assertForbidden();
+        $this->api('PUT', 'employees/'.$kavya['id'].'/availability', $kavyaUser, ['cells' => collect(['P1', 'P2', 'P3'])->map(fn ($s) => ['day' => 1, 'slot_id' => $slots[$s]])->all()])->assertOk()->assertJsonCount(3, 'data.unavailable');
+        $locked = $this->api('POST', 'timetables/'.$ttA['id'].'/entries', $admin, ['day_of_week' => 2, 'time_slot_id' => $slots['P3'], 'offering_section_id' => $classes['dbmsA'], 'room_id' => $room['id']])->assertOk()->json('data.entries.0.id');
+        $this->api('POST', 'timetable-entries/'.$locked.'/lock', $admin, ['locked' => true])->assertOk()->assertJsonPath('data.is_locked', true);
+
+        $this->api('POST', 'timetable-generations', $kavyaUser, ['term_id' => $term['id']])->assertForbidden();
+        $report = $this->api('POST', 'timetable-generations', $admin, ['term_id' => $term['id'], 'seed' => 42])->assertCreated()
+            ->assertJsonPath('data.report.quality', 100)->assertJsonPath('data.report.placed', 12)->json('data.report');
+        // A: DBMS 3 (+1 locked) + AI 3 + AI lab block of 2 = 8; B: DBMS 4 → 12 new periods.
+        $this->assertSame(12, $report['required']);
+
+        $entries = TimetableEntry::query()->with('slot')->get();
+        $this->assertSame(13, $entries->count(), 'everything placed, locked period kept');
+        $this->assertTrue($entries->where('is_locked', true)->count() === 1);
+        $this->assertFalse($entries->where('employee_id', Employee::query()->where('ulid', $kavya['id'])->value('id'))->contains('day_of_week', 1), 'Kavya is not booked on Monday');
+
+        $labs = $entries->where('component', 'lab')->values();
+        $this->assertCount(2, $labs);
+        $this->assertSame($labs[0]->day_of_week, $labs[1]->day_of_week);
+        $this->assertSame(['P1', 'P2'], $labs->pluck('slot.label')->sort()->values()->all(), 'a lab is two consecutive periods without a break');
+        $this->assertSame([Room::query()->where('ulid', $lab['id'])->value('id')], $labs->pluck('room_id')->unique()->values()->all());
+
+        foreach (['teacher' => 'employee_id', 'room' => 'room_id'] as $column) {
+            $this->assertSame($entries->whereNotNull($column)->count(), $entries->whereNotNull($column)->unique(fn ($e) => $e->{$column}.':'.$e->day_of_week.':'.$e->time_slot_id)->count(), "no {$column} double booking");
+        }
+        $this->assertSame($entries->count(), $entries->unique(fn ($e) => $e->timetable_id.':'.$e->day_of_week.':'.$e->time_slot_id)->count(), 'no section double booking');
+
+        // Ravi free in only one period a week: the rest of his classes are reported with a reason.
+        $everything = collect(range(1, 6))->flatMap(fn ($d) => collect(['P1', 'P2', 'P3'])->map(fn ($s) => ['day' => $d, 'slot_id' => $slots[$s]]))->reject(fn ($c) => $c['day'] === 3 && $c['slot_id'] === $slots['P3'])->values()->all();
+        $this->api('PUT', 'employees/'.$ravi['id'].'/availability', $admin, ['cells' => $everything])->assertOk();
+        $again = $this->api('POST', 'timetable-generations', $admin, ['term_id' => $term['id']])->assertCreated()->json('data.report');
+        $this->assertSame(4, $again['required'] - $again['placed']);
+        $this->assertStringContainsString('Dr. Ravi has no free period', collect($again['sections'])->flatMap(fn ($s) => $s['unplaced'])->first()['reason']);
+
+        $this->api('GET', 'timetable-reports/utilisation?term_id='.$term['id'].'&type=teacher', $admin)->assertOk()
+            ->assertJsonPath('data.capacity', 18)->assertJsonPath('data.rows.0.name', 'Dr. Kavya')->assertJsonPath('data.rows.0.used', 8);
+        $this->api('GET', 'timetable-generations', $admin)->assertOk()->assertJsonCount(2, 'data');
     }
 
     public function test_daily_changes_and_personal_timetables(): void
