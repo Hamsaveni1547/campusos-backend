@@ -7,10 +7,14 @@ use App\Modules\Admissions\Enums\ApplicationStatus;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Models\ApplicationDocument;
 use App\Modules\AI\Services\TextAnalytics;
+use App\Modules\Assessment\Models\CourseOutcome;
+use App\Modules\Learning\Models\LearningGoal;
+use App\Modules\Learning\Models\QuizAttempt;
 use App\Modules\Students\Models\Student;
 use App\Shared\Files\FileStorage;
 use Database\Seeders\Support\CampusSeeder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Data for the AI and candidate-journey demos, without calling any AI provider:
@@ -69,6 +73,7 @@ class AiDemoSeeder extends CampusSeeder
         $this->universityNumbers();
         $this->marksCard();
         $tagged = $this->tags();
+        $this->learning();
 
         $this->command?->info("AI demo data seeded: {$tagged} comments and complaints tagged.");
     }
@@ -159,6 +164,25 @@ class AiDemoSeeder extends CampusSeeder
 
         imagepng($img, $path);
         imagedestroy($img);
+    }
+
+    /**
+     * The demo student has chosen a career track and finished one practice quiz.
+     */
+    private function learning(): void
+    {
+        $student = Student::query()->whereHas('user', fn ($q) => $q->where('email', 'student@'.self::DOMAIN))->first();
+        $outcome = $student === null ? null : CourseOutcome::query()->whereIn('course_id', DB::table('course_offerings')->join('course_registrations', 'course_registrations.course_offering_id', '=', 'course_offerings.id')
+            ->join('term_registrations', 'term_registrations.id', '=', 'course_registrations.term_registration_id')->where('term_registrations.student_id', $student->id)->pluck('course_offerings.course_id'))->orderBy('id')->first();
+
+        if ($student === null || $outcome === null || LearningGoal::query()->where('student_id', $student->id)->exists()) {
+            return;
+        }
+
+        LearningGoal::query()->create(['institution_id' => $student->institution_id, 'student_id' => $student->id, 'track' => 'software_developer']);
+        $questions = collect(range(1, 5))->map(fn (int $n) => ['text' => "Sample practice question {$n} on {$outcome->code}?", 'options' => ['Option A', 'Option B', 'Option C', 'Option D'], 'answer' => $n % 4, 'hint' => 'Revise the unit notes for this outcome.', 'source' => 'ai'])->all();
+        $attempt = QuizAttempt::query()->create(['institution_id' => $student->institution_id, 'student_id' => $student->id, 'course_id' => $outcome->course_id, 'co_code' => $outcome->code, 'questions' => $questions, 'total' => 5]);
+        $attempt->forceFill(['answers' => [1, 2, 0, 0, 1], 'score' => 3, 'completed_at' => now()->subDays(2)])->save();
     }
 
     private function tags(): int
