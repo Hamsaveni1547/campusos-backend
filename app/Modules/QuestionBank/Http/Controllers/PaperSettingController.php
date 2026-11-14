@@ -3,6 +3,7 @@
 namespace App\Modules\QuestionBank\Http\Controllers;
 
 use App\Models\User;
+use App\Modules\Assessment\Models\CourseOutcome;
 use App\Modules\HR\Models\Employee;
 use App\Modules\QuestionBank\Authorization\QuestionBankPermissions as P;
 use App\Modules\QuestionBank\Models\PaperBlueprint;
@@ -154,7 +155,7 @@ class PaperSettingController extends Controller
     public function mine(Request $request, PaperRequest $paperRequest): JsonResponse
     {
         $setter = $this->setter($request, $paperRequest);
-        $paperRequest->load('course', 'blueprint');
+        $paperRequest->load('course.units', 'blueprint');
         $questions = $setter->questions()->orderBy('unit')->orderBy('marks')->get();
 
         return ApiResponse::data([
@@ -164,6 +165,8 @@ class PaperSettingController extends Controller
             'blueprint' => ['name' => $paperRequest->blueprint->name, 'sections' => $paperRequest->blueprint->sections, 'total_marks' => $paperRequest->blueprint->totalMarks()],
             'questions' => $questions->map(fn (Question $q) => $this->question($q))->values(),
             'coverage' => $this->setting->coverage($paperRequest->blueprint, $questions),
+            'units' => $paperRequest->course->units->sortBy('number')->map(fn ($u): array => ['number' => $u->number, 'title' => $u->title])->values(),
+            'outcomes' => CourseOutcome::query()->where('course_id', $paperRequest->course_id)->orderBy('code')->get()->map(fn (CourseOutcome $o): array => ['code' => $o->code, 'description' => $o->description])->values(),
         ]);
     }
 

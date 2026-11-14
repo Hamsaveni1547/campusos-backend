@@ -4,6 +4,7 @@ namespace App\Modules\QuestionBank\Http\Controllers;
 
 use App\Models\User;
 use App\Modules\Academics\Models\Course;
+use App\Modules\Assessment\Models\CourseOutcome;
 use App\Modules\Exams\Models\ExamSchedule;
 use App\Modules\QuestionBank\Authorization\QuestionBankPermissions as P;
 use App\Modules\QuestionBank\Models\PaperAccessLog;
@@ -64,6 +65,22 @@ class QuestionBankController extends Controller
             ->paginate(50);
 
         return ApiResponse::paginated($questions, fn (Question $q): array => [...$this->question($q), 'can_edit' => $this->bank->canEdit($user, $q)]);
+    }
+
+    /**
+     * What the question form offers for a course: its syllabus units (with topics) and course outcomes,
+     * so setters pick from lists instead of typing numbers and codes.
+     */
+    public function formOptions(Request $request, string $course): JsonResponse
+    {
+        $this->authorizeAny($request, [P::QuestionsContribute, P::QuestionsManage, P::PapersSet, P::PapersReview, P::RequestsManage]);
+        $model = $this->course($course)->load('units.topics');
+
+        return ApiResponse::data([
+            'course' => ['id' => $model->ulid, 'code' => $model->code, 'title' => $model->title],
+            'units' => $model->units->sortBy('number')->map(fn ($u): array => ['number' => $u->number, 'title' => $u->title, 'topics' => $u->topics->pluck('title')->all()])->values(),
+            'outcomes' => CourseOutcome::query()->where('course_id', $model->id)->orderBy('code')->get()->map(fn (CourseOutcome $o): array => ['code' => $o->code, 'description' => $o->description, 'bloom_level' => $o->bloom_level])->values(),
+        ]);
     }
 
     /**

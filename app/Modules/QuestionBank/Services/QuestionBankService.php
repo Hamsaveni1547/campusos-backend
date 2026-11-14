@@ -5,6 +5,7 @@ namespace App\Modules\QuestionBank\Services;
 use App\Models\User;
 use App\Modules\Academics\Models\Course;
 use App\Modules\Academics\Models\FacultyAllocation;
+use App\Modules\Assessment\Models\CourseOutcome;
 use App\Modules\Exams\Models\ExamSchedule;
 use App\Modules\Identity\Authorization\SystemRole;
 use App\Modules\QuestionBank\Authorization\QuestionBankPermissions;
@@ -74,6 +75,18 @@ class QuestionBankService
     {
         if ($data['type'] === 'mcq' && count(array_filter($data['options'] ?? [], 'filled')) < 2) {
             throw new BusinessRuleException('A multiple-choice question needs at least two options.', 'OPTIONS_REQUIRED', 422);
+        }
+
+        $units = $course->units()->pluck('number')->all();
+
+        if (isset($data['unit']) && $units !== [] && ! in_array((int) $data['unit'], $units, true)) {
+            throw new BusinessRuleException('Choose one of the course\'s units.', 'UNIT_INVALID', 422);
+        }
+
+        $outcomes = CourseOutcome::query()->where('course_id', $course->id)->pluck('code')->all();
+
+        if (filled($data['co_code'] ?? null) && $outcomes !== [] && ! in_array($data['co_code'], $outcomes, true)) {
+            throw new BusinessRuleException('Choose one of the course\'s outcomes.', 'OUTCOME_INVALID', 422);
         }
 
         $body = ['text' => trim($data['text']), 'options' => $data['type'] === 'mcq' ? array_values(array_filter($data['options'] ?? [], 'filled')) : null, 'answer' => $data['answer'] ?? null];

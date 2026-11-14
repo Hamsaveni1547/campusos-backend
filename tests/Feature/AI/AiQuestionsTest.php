@@ -42,6 +42,12 @@ class AiQuestionsTest extends TestCase
         // Accepting a draft is the normal "add question" call.
         $this->api('POST', 'courses/'.$course.'/questions', $admin, $drafts->json('data.questions.0'))->assertCreated();
 
+        // The form offers the course's units and outcomes, and only those are accepted.
+        $this->api('GET', 'courses/'.$course.'/question-form', $admin)->assertOk()
+            ->assertJsonPath('data.units.1.title', 'Normalisation')->assertJsonPath('data.units.0.topics.0', 'Keys')->assertJsonPath('data.outcomes.0.code', 'CO2');
+        $this->api('POST', 'courses/'.$course.'/questions', $admin, [...$drafts->json('data.questions.1'), 'unit' => 9])->assertStatus(422)->assertJsonPath('code', 'UNIT_INVALID');
+        $this->api('POST', 'courses/'.$course.'/questions', $admin, [...$drafts->json('data.questions.1'), 'co_code' => 'CO7'])->assertStatus(422)->assertJsonPath('code', 'OUTCOME_INVALID');
+
         $this->api('POST', 'ai/courses/'.$course.'/questions/suggest-tags', $admin, ['text' => 'Normalise the given relation up to 3NF.'])
             ->assertOk()->assertJsonPath('data.unit', 2)->assertJsonPath('data.co_code', null)->assertJsonPath('data.bloom_level', 'apply')->assertJsonPath('data.marks', 10);
 
