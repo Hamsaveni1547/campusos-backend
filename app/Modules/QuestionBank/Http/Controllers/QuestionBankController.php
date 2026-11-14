@@ -107,6 +107,18 @@ class QuestionBankController extends Controller
         return ApiResponse::data($this->question($question), 201);
     }
 
+    /**
+     * One question with its course, for the edit page.
+     */
+    public function showQuestion(Request $request, Question $question): JsonResponse
+    {
+        $this->authorizeAny($request, [P::QuestionsContribute, P::QuestionsManage, P::PapersSet, P::PapersReview]);
+        $course = $this->course($question->course->ulid);
+        abort_if($question->status === 'submission', 404);
+
+        return ApiResponse::data([...$this->question($question), 'course' => ['id' => $course->ulid, 'code' => $course->code, 'title' => $course->title], 'can_edit' => $this->bank->canEdit($this->user($request), $question)]);
+    }
+
     public function updateQuestion(Request $request, Question $question): JsonResponse
     {
         abort_unless($this->bank->canEdit($this->user($request), $question), 403);

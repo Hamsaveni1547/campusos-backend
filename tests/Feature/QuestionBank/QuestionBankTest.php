@@ -66,6 +66,7 @@ class QuestionBankTest extends TestCase
         $this->api('POST', 'employees', $admin, ['name' => 'Dr. Ravi', 'email' => 'ravi@example.edu', 'staff_type' => 'teaching', 'employment_type' => 'permanent', 'joined_on' => '2020-06-01', 'send_invite' => false]);
         $ravi = $this->activate('ravi@example.edu');
         $id = $list->json('data.0.id');
+        $this->api('GET', 'questions/'.$id, $kavya)->assertOk()->assertJsonPath('data.text', 'Define term 1.')->assertJsonPath('data.course.id', $course)->assertJsonPath('data.can_edit', true);
         $this->api('PATCH', 'questions/'.$id, $ravi, ['type' => 'short', 'marks' => 2, 'difficulty' => 'easy', 'text' => 'Changed'])->assertForbidden();
         $this->api('POST', 'questions/'.$id.'/retire', $kavya, ['retired' => true])->assertOk();
         $this->api('GET', 'courses/'.$course.'/question-coverage', $kavya)->assertOk()->assertJsonPath('data.total', 8)->assertJsonPath('data.by_unit.2', 3);

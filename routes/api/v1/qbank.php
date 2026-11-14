@@ -13,6 +13,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::post('courses/{course}/questions', [QuestionBankController::class, 'storeQuestion'])->name('questions.store');
     Route::get('courses/{course}/question-form', [QuestionBankController::class, 'formOptions'])->name('questions.form-options');
     Route::get('courses/{course}/question-coverage', [QuestionBankController::class, 'coverage'])->name('questions.coverage');
+    Route::get('questions/{question}', [QuestionBankController::class, 'showQuestion'])->name('questions.show');
     Route::patch('questions/{question}', [QuestionBankController::class, 'updateQuestion'])->name('questions.update');
     Route::post('questions/{question}/retire', [QuestionBankController::class, 'retireQuestion'])->name('questions.retire');
 
