@@ -16,6 +16,8 @@ use Illuminate\Support\Carbon;
  * @property int $paper_blueprint_id
  * @property int $course_id
  * @property int|null $exam_schedule_id
+ * @property int|null $paper_request_id
+ * @property string|null $origin generated|manual|variant (for papers built from a paper-setting request)
  * @property string $set_code
  * @property int $seed
  * @property string $status draft|submitted|approved|sealed
@@ -36,7 +38,7 @@ use Illuminate\Support\Carbon;
  * @property-read User|null $setter
  * @property-read User|null $approver
  */
-#[Fillable(['paper_blueprint_id', 'course_id', 'exam_schedule_id', 'set_code', 'seed'])]
+#[Fillable(['paper_blueprint_id', 'course_id', 'exam_schedule_id', 'set_code', 'seed', 'paper_request_id', 'origin'])]
 #[Hidden(['encrypted_payload', 'wrapped_key'])]
 class QuestionPaper extends TenantModel
 {

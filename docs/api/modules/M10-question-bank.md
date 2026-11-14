@@ -37,3 +37,22 @@ All routes are under `/api/v1` with a bearer token and `X-Institution`. `GET qba
 - `POST question-papers/{id}/submit`, `…/review` `{approve, remarks?}` (not the setter: `SAME_PERSON`; returning needs remarks), `…/seal`.
 - `GET question-papers/{id}/content` — before sealing: setters/reviewers, with answers. Sealed: `qbank.papers.release` only, from `release_minutes_before` minutes before the linked exam until it ends, without answers (`OUTSIDE_RELEASE_WINDOW`).
 - `GET question-papers/{id}/access-logs` → `{action, user, ip, at}`.
+
+## Paper-setting workflow (item 9)
+
+HOD / exam cell (`qbank.requests.manage`) asks selected faculty (setters) to submit questions for one course's blueprint. Setter questions have status `submission` and stay out of the open bank until the final paper is chosen.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `paper-requests` | signed in | `requests[]` I manage, `invitations[]` where I am a setter (`my_status` invited\|in_progress\|submitted) |
+| POST | `paper-requests` | `qbank.requests.manage` | `course_id`, `blueprint_id`, `title`, `deadline`, `instructions?`, `min_submissions`, `setter_ids[]` (employees). Setters are notified |
+| GET | `paper-requests/{id}` | manager | Board: `setters[]` (status, questions, `coverage`), `pool` coverage, `papers[]` with `stats` (marks by unit and CO, Bloom, difficulty, average weightage, setters used) |
+| GET | `paper-requests/{id}/pool` | manager | Pooled questions with answers and setter, for picking by hand |
+| POST | `paper-requests/{id}/build` | manager | `mode` generate (`count`) \| variants (`base_paper_id`, `count`: same pattern and unit spread) \| manual (`sections[][]` question ids). Needs `min_submissions` setters submitted |
+| GET | `paper-requests/{id}/papers/{paper}` | manager | Candidate content with answers |
+| POST | `paper-requests/{id}/finalise` | manager | `paper_id`: other candidates removed, its questions join the bank, the paper goes to review (then seal and timed release as before) |
+| GET | `paper-requests/{id}/mine` | the setter | Blueprint, my questions, `coverage` (sections needed vs available, units, COs, marks, `ready`) |
+| POST / PATCH / DELETE | `paper-requests/{id}/mine/questions[/{q}]` | the setter | `unit`, `type`, `marks`, `co_code?`, `bloom_level?`, `difficulty`, `weightage?` 1–5, `text`, `options?`, `answer?` |
+| POST | `paper-requests/{id}/mine/submit` | the setter | Locks my questions |
+| GET | `question-papers/{id}/pdf` | as for viewing the paper | Printable paper with a verification code; sealed papers only in the release window; logged `printed` |
+| GET | `question-papers/{id}/answer-key.pdf` | setters/reviewers/managers before sealing; release holders from the window on | Scheme of evaluation; logged `answer_key` |

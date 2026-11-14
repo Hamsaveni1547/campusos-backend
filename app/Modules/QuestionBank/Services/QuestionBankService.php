@@ -257,6 +257,56 @@ class QuestionBankService
         return [$starts->copy()->subMinutes((int) $this->settings->get('qbank', 'release_minutes_before')), Carbon::parse($date.' '.$schedule->ends_at)];
     }
 
+    /**
+     * Answer key. Before sealing: setters, reviewers and request owners. A sealed paper's key opens only for
+     * release holders from the start of the release window. Every opening is logged.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function answerKey(QuestionPaper $paper, User $user, ?string $ip): array
+    {
+        if ($paper->status !== 'sealed') {
+            abort_unless($user->canAny([QuestionBankPermissions::PapersSet, QuestionBankPermissions::PapersReview, QuestionBankPermissions::RequestsManage]), 403);
+            $this->log($paper, $user, 'answer_key', $ip);
+
+            return $this->build($paper, withAnswers: true);
+        }
+
+        abort_unless($user->can(QuestionBankPermissions::PapersRelease), 403);
+        [$opens] = $this->window($paper);
+
+        if ($opens === null || now()->lt($opens)) {
+            $this->log($paper, $user, 'release_refused', $ip);
+
+            throw new BusinessRuleException('The answer key opens with the paper\'s release window.', 'OUTSIDE_RELEASE_WINDOW', 403);
+        }
+
+        $this->log($paper, $user, 'answer_key', $ip);
+
+        /** @var list<array<string, mixed>> */
+        return json_decode($this->crypto->open((string) $paper->encrypted_payload, (string) $paper->wrapped_key, (string) $paper->payload_hash), true);
+    }
+
+    /**
+     * Record that a paper was printed (its PDF downloaded).
+     */
+    public function logPrint(QuestionPaper $paper, User $user, ?string $ip): void
+    {
+        $this->log($paper, $user, 'printed', $ip);
+    }
+
+    /**
+     * Full content with answers, for building and comparing candidate papers (never for sealed papers).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function preview(QuestionPaper $paper): array
+    {
+        abort_if($paper->status === 'sealed', 403);
+
+        return $this->build($paper, withAnswers: true);
+    }
+
     // ----- internals -------------------------------------------------------
 
     /**

@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\QuestionBank\Http\Controllers\PaperSettingController;
 use App\Modules\QuestionBank\Http\Controllers\QuestionBankController;
 use Illuminate\Support\Facades\Route;
 
@@ -29,4 +30,24 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::get('question-papers/{paper}/content', [QuestionBankController::class, 'content'])->name('question-papers.content');
     Route::get('question-papers/{paper}/access-logs', [QuestionBankController::class, 'logs'])->name('question-papers.logs');
     Route::post('question-papers/{paper}/{action}', [QuestionBankController::class, 'transition'])->whereIn('action', ['submit', 'review', 'seal'])->name('question-papers.transition');
+});
+
+Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->group(function (): void {
+    // Paper-setting requests (HOD / exam cell) and setters
+    Route::get('paper-requests', [PaperSettingController::class, 'index'])->name('paper-requests.index');
+    Route::post('paper-requests', [PaperSettingController::class, 'store'])->name('paper-requests.store');
+    Route::get('paper-requests/{paperRequest}', [PaperSettingController::class, 'show'])->name('paper-requests.show');
+    Route::get('paper-requests/{paperRequest}/pool', [PaperSettingController::class, 'pool'])->name('paper-requests.pool');
+    Route::post('paper-requests/{paperRequest}/build', [PaperSettingController::class, 'build'])->middleware('throttle:20,1')->name('paper-requests.build');
+    Route::get('paper-requests/{paperRequest}/papers/{paper}', [PaperSettingController::class, 'paper'])->name('paper-requests.paper');
+    Route::post('paper-requests/{paperRequest}/finalise', [PaperSettingController::class, 'finalise'])->name('paper-requests.finalise');
+    Route::get('paper-requests/{paperRequest}/mine', [PaperSettingController::class, 'mine'])->name('paper-requests.mine');
+    Route::post('paper-requests/{paperRequest}/mine/questions', [PaperSettingController::class, 'storeQuestion'])->name('paper-requests.mine.store');
+    Route::patch('paper-requests/{paperRequest}/mine/questions/{question}', [PaperSettingController::class, 'updateQuestion'])->name('paper-requests.mine.update');
+    Route::delete('paper-requests/{paperRequest}/mine/questions/{question}', [PaperSettingController::class, 'destroyQuestion'])->name('paper-requests.mine.destroy');
+    Route::post('paper-requests/{paperRequest}/mine/submit', [PaperSettingController::class, 'submit'])->name('paper-requests.mine.submit');
+
+    // Printing (logged; sealed papers only in the release window)
+    Route::get('question-papers/{paper}/pdf', [PaperSettingController::class, 'printPaper'])->middleware('throttle:20,1')->name('question-papers.pdf');
+    Route::get('question-papers/{paper}/answer-key.pdf', [PaperSettingController::class, 'printAnswerKey'])->middleware('throttle:20,1')->name('question-papers.answer-key');
 });

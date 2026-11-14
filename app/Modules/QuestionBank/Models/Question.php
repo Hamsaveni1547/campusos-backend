@@ -18,11 +18,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $difficulty easy|medium|hard
  * @property string $encrypted_body
  * @property string $body_hash
- * @property string $status active|retired
+ * @property string $status active|retired|submission (a setter's question, not in the open bank yet)
+ * @property int|null $paper_request_setter_id
+ * @property int|null $weightage setter's weight for this question (1–5)
  * @property int|null $created_by
  * @property-read Course $course
  */
-#[Fillable(['course_id', 'unit', 'type', 'marks', 'co_code', 'bloom_level', 'difficulty'])]
+#[Fillable(['course_id', 'unit', 'type', 'marks', 'co_code', 'bloom_level', 'difficulty', 'weightage'])]
 #[Hidden(['encrypted_body'])]
 class Question extends TenantModel
 {

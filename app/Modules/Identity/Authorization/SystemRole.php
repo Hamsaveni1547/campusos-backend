@@ -210,6 +210,7 @@ enum SystemRole: string
                 'qbank.questions.contribute',
                 'qbank.questions.manage',
                 'qbank.papers.view',
+                'qbank.requests.manage',
             ],
             self::Faculty => [
                 'learning.insights.view',
