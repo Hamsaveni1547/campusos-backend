@@ -49,9 +49,11 @@ HOD / exam cell (`qbank.requests.manage`) asks selected faculty (setters) to sub
 | GET | `paper-requests/{id}` | manager | Board: `setters[]` (status, questions, `coverage`), `pool` coverage, `papers[]` with `stats` (marks by unit and CO, Bloom, difficulty, average weightage, setters used) |
 | POST | `paper-requests/{id}/remind` | manager | Notifies setters who have not submitted; returns `reminded` (count). Throttled 5/min |
 | GET | `paper-requests/{id}/pool` | manager | Pooled questions with answers and setter, for picking by hand |
-| POST | `paper-requests/{id}/build` | manager | `mode` generate (`count`) \| variants (`base_paper_id`, `count`: same pattern and unit spread) \| manual (`sections[][]` question ids). Needs `min_submissions` setters submitted |
+| POST | `paper-requests/{id}/build` | manager | `mode` generate (`count`, `source?` pool\|bank: filled place by place from the pattern) \| variants (`base_paper_id`, `count`: equivalent samples, see below) \| manual (legacy: `sections[][]` question ids). The pool needs `min_submissions` setters submitted. `NOT_ENOUGH_QUESTIONS` gives `context.slot` / `context.slots` |
+| GET | `paper-requests/{id}/composer` | manager | `?paper=` (a draft of this request) or `?source=pool\|bank`. Returns `pattern`, `source`, `paper {id, set_code, origin, status, stats, empty[]}` or null, `places[]` (`key` e.g. "3.b", `section`, `slot`, `part`, `marks`, `group`, `constraints`, `question` id or null, `locked`), `questions[]` (with `setter` and `fits[]` place keys) |
+| POST | `paper-requests/{id}/compose` | manager | `paper_id?` (else a new draft, 201), `source?`, `placements?` {place key: question id \| null}, `locked?[]` (omit to keep the current locks), `fill?` (auto-fill empty places). Returns the composer plus `short[]` (places auto-fill could not fill). Errors: `SLOT_UNKNOWN`, `QUESTION_MISMATCH`, `DUPLICATE_PICK` (422), `INVALID_STATUS` (409) |
 | GET | `paper-requests/{id}/papers/{paper}` | manager | Candidate content with answers |
-| POST | `paper-requests/{id}/finalise` | manager | `paper_id`: other candidates removed, its questions join the bank, the paper goes to review (then seal and timed release as before) |
+| POST | `paper-requests/{id}/finalise` | manager | `paper_id`: other candidates removed, its questions join the bank, the paper goes to review (then seal and timed release as before). A composed paper with empty places: `PAPER_INCOMPLETE` (422, `context.slots`) |
 | GET | `paper-requests/{id}/mine` | the setter | Blueprint (with `pattern`), my questions, `coverage` (sections needed vs available, units, COs, marks, `ready`), `demand` (see below) |
 | POST / PATCH / DELETE | `paper-requests/{id}/mine/questions[/{q}]` | the setter | `unit`, `type`, `marks`, `co_code?`, `bloom_level?`, `difficulty`, `weightage?` 1–5, `text`, `options?`, `answer?` |
 | POST | `paper-requests/{id}/mine/submit` | the setter | Locks my questions |
@@ -61,6 +63,8 @@ HOD / exam cell (`qbank.requests.manage`) asks selected faculty (setters) to sub
 Every request summary carries `exam {title, date, starts_at, ends_at, scheduled}`; papers built from the request copy the exam, so the timed release works for IA tests too. The board adds `margin`, `blueprint.pattern`, `demand` and per-setter `demand {needed, have, complete}`.
 
 `demand` = `{rows[], needed, have, complete}`. One row per kind of place in the pattern (same marks and constraints): `marks`, `type`, `units[]`, `cos[]`, `bloom[]`, `difficulty`, `places`, `needed` (= ceil(places × margin)), `have`. Each question counts once, towards the most specific row it fits. A setter submitting notifies the person who created the request (`qbank.paper_setting_update`).
+
+**Composing.** Places are filled in paper order. Each takes an unused question that fits its marks and constraints, preferring (1) the unit and CO of a target (for samples, the same place in the base paper; for the second slot of an either/or pair, the partner already placed, so both choices test the same thing), then (2) the units used least so far, then (3) higher setter weightage. Locked places are kept by auto-fill and by samples; samples use none of the base paper's unlocked questions.
 
 ## Question form helpers
 
