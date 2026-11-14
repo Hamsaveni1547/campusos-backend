@@ -18,6 +18,10 @@ use Illuminate\Support\Carbon;
  * @property int|null $exam_schedule_id
  * @property int|null $paper_request_id
  * @property string|null $origin generated|manual|variant (for papers built from a paper-setting request)
+ * @property string|null $exam_title exam not in the timetable (IA test), with exam_date, starts_at, ends_at
+ * @property Carbon|null $exam_date
+ * @property string|null $starts_at
+ * @property string|null $ends_at
  * @property string $set_code
  * @property int $seed
  * @property string $status draft|submitted|approved|sealed
@@ -38,7 +42,7 @@ use Illuminate\Support\Carbon;
  * @property-read User|null $setter
  * @property-read User|null $approver
  */
-#[Fillable(['paper_blueprint_id', 'course_id', 'exam_schedule_id', 'set_code', 'seed', 'paper_request_id', 'origin'])]
+#[Fillable(['paper_blueprint_id', 'course_id', 'exam_schedule_id', 'set_code', 'seed', 'paper_request_id', 'origin', 'exam_title', 'exam_date', 'starts_at', 'ends_at'])]
 #[Hidden(['encrypted_payload', 'wrapped_key'])]
 class QuestionPaper extends TenantModel
 {
@@ -48,7 +52,7 @@ class QuestionPaper extends TenantModel
 
     protected function casts(): array
     {
-        return ['approved_at' => 'datetime', 'sealed_at' => 'datetime'];
+        return ['approved_at' => 'datetime', 'sealed_at' => 'datetime', 'exam_date' => 'date'];
     }
 
     /**

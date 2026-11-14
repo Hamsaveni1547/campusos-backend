@@ -5,7 +5,10 @@ namespace Tests\Feature\QuestionBank;
 use App\Models\User;
 use App\Modules\Identity\Enums\UserStatus;
 use App\Modules\QuestionBank\Models\PaperAccessLog;
+use App\Modules\QuestionBank\Models\QuestionPaper;
 use App\Modules\QuestionBank\Notifications\PaperSettingNotification;
+use App\Modules\QuestionBank\Notifications\PaperSettingUpdateNotification;
+use App\Modules\QuestionBank\Services\QuestionBankService;
 use Database\Factories\UserFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
@@ -44,13 +47,23 @@ class PaperSettingTest extends TestCase
         $this->api('POST', 'paper-requests', $asha, ['course_id' => $course])->assertForbidden();
         $this->api('POST', 'paper-requests', $admin, ['course_id' => $course, 'blueprint_id' => $blueprint, 'title' => 'IA2 paper', 'deadline' => now()->addWeek()->toDateString(), 'min_submissions' => 3, 'setter_ids' => [$employees['asha'], $employees['bala']]])
             ->assertStatus(422)->assertJsonPath('code', 'TOO_FEW_SETTERS');
-        $request = $this->api('POST', 'paper-requests', $admin, ['course_id' => $course, 'blueprint_id' => $blueprint, 'title' => 'IA2 paper', 'deadline' => now()->addWeek()->toDateString(), 'min_submissions' => 2, 'setter_ids' => [$employees['asha'], $employees['bala']]])
-            ->assertCreated()->assertJsonCount(2, 'data.setters')->json('data.id');
+        $ask = ['course_id' => $course, 'blueprint_id' => $blueprint, 'title' => 'IA2 paper', 'deadline' => now()->addWeek()->toDateString(), 'min_submissions' => 2, 'margin' => 2, 'setter_ids' => [$employees['asha'], $employees['bala']]];
+        $this->api('POST', 'paper-requests', $admin, $ask)->assertStatus(422)->assertJsonPath('code', 'EXAM_REQUIRED');
+        $test = ['exam_title' => 'Second Internal Assessment Test', 'exam_date' => now()->addDays(10)->toDateString(), 'starts_at' => '10:00', 'ends_at' => '11:30'];
+        $request = $this->api('POST', 'paper-requests', $admin, [...$ask, ...$test])
+            ->assertCreated()->assertJsonCount(2, 'data.setters')->assertJsonPath('data.exam.title', 'Second Internal Assessment Test')->assertJsonPath('data.exam.starts_at', '10:00')
+            ->assertJsonPath('data.margin', 2)->assertJsonPath('data.demand.needed', 6)->json('data.id');
+        $this->api('POST', 'paper-requests/'.$request.'/remind', $admin)->assertOk()->assertJsonPath('data.reminded', 2);
+        Notification::assertSentTo($asha, PaperSettingUpdateNotification::class);
         Notification::assertSentTo([$asha, $bala], PaperSettingNotification::class);
         Notification::assertNotSentTo($chetan, PaperSettingNotification::class);
 
         $this->api('GET', 'paper-requests', $asha)->assertOk()->assertJsonPath('data.invitations.0.my_status', 'invited')->assertJsonCount(0, 'data.requests');
         $this->api('GET', 'paper-requests/'.$request.'/mine', $chetan)->assertForbidden();
+
+        // Each setter is asked for the paper's places × 2: four 2-mark short questions and two 10-mark long ones.
+        $demand = $this->api('GET', 'paper-requests/'.$request.'/mine', $asha)->assertOk()->assertJsonPath('data.demand.have', 0)->json('data.demand.rows');
+        $this->assertSame([[2.0, 'short', 4], [10.0, 'long', 2]], collect($demand)->map(fn ($r) => [(float) $r['marks'], $r['type'], $r['needed']])->sortBy(0)->values()->all());
 
         // Each setter adds 3 short and 1 long question with weightage; coverage shows when the blueprint is met.
         foreach (['asha' => $asha, 'bala' => $bala] as $name => $setter) {
@@ -65,11 +78,13 @@ class PaperSettingTest extends TestCase
             $this->api('POST', 'paper-requests/'.$request.'/mine/submit', $setter)->assertOk()->assertJsonPath('data.my_status', 'submitted');
         }
         $this->api('POST', 'paper-requests/'.$request.'/mine/questions', $asha, ['unit' => 1, 'type' => 'short', 'marks' => 2, 'difficulty' => 'easy', 'text' => 'Late question'])->assertStatus(409)->assertJsonPath('code', 'ALREADY_SUBMITTED');
+        Notification::assertSentTo($admin, PaperSettingUpdateNotification::class, fn ($n) => str_contains($n->values['message'], 'Dr. Bala submitted') && str_contains($n->values['message'], '2 of 2'));
 
         // Setter questions stay out of the open bank until the paper is final.
         $this->api('GET', 'courses/'.$course.'/questions', $admin)->assertOk()->assertJsonCount(0, 'data');
 
-        $board = $this->api('GET', 'paper-requests/'.$request, $admin)->assertOk()->assertJsonPath('data.pool.sections.0.available', 6)->assertJsonPath('data.setters.0.status', 'submitted');
+        $board = $this->api('GET', 'paper-requests/'.$request, $admin)->assertOk()->assertJsonPath('data.pool.sections.0.available', 6)->assertJsonPath('data.setters.0.status', 'submitted')
+            ->assertJsonPath('data.setters.0.demand', ['needed' => 6, 'have' => 4, 'complete' => false]);
 
         $papers = $this->api('POST', 'paper-requests/'.$request.'/build', $admin, ['mode' => 'generate', 'count' => 2])->assertCreated()->assertJsonCount(2, 'data.papers')->json('data.papers');
         $this->assertSame(14.0, (float) $papers[0]['stats']['marks']);
@@ -91,6 +106,9 @@ class PaperSettingTest extends TestCase
         // Choose the final paper: other candidates go, its questions join the bank, and it goes for review.
         $this->api('POST', 'paper-requests/'.$request.'/finalise', $admin, ['paper_id' => $papers[0]['id']])->assertOk()
             ->assertJsonPath('data.status', 'finalised')->assertJsonCount(1, 'data.papers')->assertJsonPath('data.papers.0.final', true)->assertJsonPath('data.papers.0.status', 'submitted');
+        $final = QuestionPaper::query()->where('ulid', $papers[0]['id'])->firstOrFail();
+        $this->assertSame(['Second Internal Assessment Test', '10:00'], [$final->exam_title, substr((string) $final->starts_at, 0, 5)], 'the paper carries its exam, so the release window works');
+        $this->assertSame(now()->addDays(10)->setTime(9, 30)->format('Y-m-d H:i'), app(QuestionBankService::class)->window($final)[0]?->format('Y-m-d H:i'));
         $this->api('GET', 'courses/'.$course.'/questions', $admin)->assertOk()->assertJsonCount(3, 'data');
         $this->api('POST', 'paper-requests/'.$request.'/build', $admin, ['mode' => 'generate'])->assertStatus(409);
 

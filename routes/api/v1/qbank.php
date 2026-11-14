@@ -50,6 +50,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::get('paper-requests/{paperRequest}/pool', [PaperSettingController::class, 'pool'])->name('paper-requests.pool');
     Route::post('paper-requests/{paperRequest}/build', [PaperSettingController::class, 'build'])->middleware('throttle:20,1')->name('paper-requests.build');
     Route::get('paper-requests/{paperRequest}/papers/{paper}', [PaperSettingController::class, 'paper'])->name('paper-requests.paper');
+    Route::post('paper-requests/{paperRequest}/remind', [PaperSettingController::class, 'remind'])->middleware('throttle:5,1')->name('paper-requests.remind');
     Route::post('paper-requests/{paperRequest}/finalise', [PaperSettingController::class, 'finalise'])->name('paper-requests.finalise');
     Route::get('paper-requests/{paperRequest}/mine', [PaperSettingController::class, 'mine'])->name('paper-requests.mine');
     Route::post('paper-requests/{paperRequest}/mine/questions', [PaperSettingController::class, 'storeQuestion'])->name('paper-requests.mine.store');

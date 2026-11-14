@@ -259,15 +259,18 @@ class QuestionBankService
     public function window(QuestionPaper $paper): array
     {
         $schedule = $paper->schedule;
+        // A timetabled exam, or an IA test whose date and time came from the paper-setting request.
+        [$date, $from, $to] = $schedule !== null
+            ? [$schedule->exam_date->toDateString(), $schedule->starts_at, $schedule->ends_at]
+            : [$paper->exam_date?->toDateString(), $paper->starts_at, $paper->ends_at];
 
-        if ($schedule === null) {
+        if ($date === null || $from === null || $to === null) {
             return [null, null];
         }
 
-        $date = $schedule->exam_date->toDateString();
-        $starts = Carbon::parse($date.' '.$schedule->starts_at);
+        $starts = Carbon::parse($date.' '.$from);
 
-        return [$starts->copy()->subMinutes((int) $this->settings->get('qbank', 'release_minutes_before')), Carbon::parse($date.' '.$schedule->ends_at)];
+        return [$starts->copy()->subMinutes((int) $this->settings->get('qbank', 'release_minutes_before')), Carbon::parse($date.' '.$to)];
     }
 
     /**

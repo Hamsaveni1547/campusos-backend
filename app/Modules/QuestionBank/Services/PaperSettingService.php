@@ -4,6 +4,7 @@ namespace App\Modules\QuestionBank\Services;
 
 use App\Models\User;
 use App\Modules\Academics\Models\Course;
+use App\Modules\Exams\Models\ExamSchedule;
 use App\Modules\QuestionBank\Models\PaperBlueprint;
 use App\Modules\QuestionBank\Models\PaperRequest;
 use App\Modules\QuestionBank\Models\PaperRequestSetter;
@@ -11,6 +12,7 @@ use App\Modules\QuestionBank\Models\Question;
 use App\Modules\QuestionBank\Models\QuestionPaper;
 use App\Modules\QuestionBank\Models\QuestionPaperItem;
 use App\Modules\QuestionBank\Notifications\PaperSettingNotification;
+use App\Modules\QuestionBank\Notifications\PaperSettingUpdateNotification;
 use App\Modules\QuestionBank\Support\PaperGenerator;
 use App\Shared\Exceptions\BusinessRuleException;
 use Illuminate\Support\Collection;
@@ -41,6 +43,20 @@ class PaperSettingService
 
         if ($data['min_submissions'] > $setters->count()) {
             throw new BusinessRuleException('Ask at least as many setters as the submissions you need.', 'TOO_FEW_SETTERS', 422);
+        }
+
+        if ($blueprint->pattern()->issues() !== []) {
+            throw new BusinessRuleException('Fix the paper pattern first: '.$blueprint->pattern()->issues()[0]['message'], 'PATTERN_INVALID', 422);
+        }
+
+        if (isset($data['exam_schedule_id'])) {
+            $schedule = ExamSchedule::query()->findOrFail($data['exam_schedule_id']);
+
+            if ($schedule->course_id !== $course->id) {
+                throw new BusinessRuleException('That exam is for another course.', 'SCHEDULE_MISMATCH', 422);
+            }
+        } elseif (blank($data['exam_title'] ?? null) || blank($data['exam_date'] ?? null) || blank($data['starts_at'] ?? null) || blank($data['ends_at'] ?? null)) {
+            throw new BusinessRuleException('Choose the exam from the timetable, or give the test name, date and time.', 'EXAM_REQUIRED', 422);
         }
 
         $request = DB::transaction(function () use ($course, $blueprint, $data, $setters): PaperRequest {
@@ -98,6 +114,83 @@ class PaperSettingService
         }
 
         $setter->forceFill(['status' => 'submitted', 'submitted_at' => now()])->save();
+
+        $request = $setter->request;
+        $owner = User::query()->find($request->created_by);
+
+        if ($owner !== null) {
+            $done = $request->setters()->where('status', 'submitted')->count();
+            $owner->notify(new PaperSettingUpdateNotification([
+                'title' => $request->title, 'course' => $request->course->code,
+                'message' => $setter->user->name." submitted questions for \"{$request->title}\" ({$done} of {$request->setters()->count()} setters done; {$request->min_submissions} needed to build the paper).",
+            ], '/paper-setting/'.$request->ulid, 'Open board'));
+        }
+    }
+
+    /**
+     * Remind setters who have not submitted. Returns how many were reminded.
+     */
+    public function remind(PaperRequest $request): int
+    {
+        $pending = $request->setters()->with('user')->where('status', '!=', 'submitted')->get();
+        $days = (int) today()->diffInDays($request->deadline, false);
+
+        Notification::send($pending->pluck('user'), new PaperSettingUpdateNotification([
+            'title' => $request->title, 'course' => $request->course->code,
+            'message' => 'Reminder: please submit your questions for "'.$request->title.'" '.($days > 0 ? "within {$days} day(s)" : ($days === 0 ? 'today' : 'as soon as possible (the deadline has passed)')).'.',
+        ], '/paper-setting/'.$request->ulid.'/mine', 'Set questions'));
+
+        return $pending->count();
+    }
+
+    // ----- demand -----------------------------------------------------------
+
+    /**
+     * What each setter is asked for, from the pattern: one row per kind of place (same marks and constraints) with
+     * how many questions are needed (places × margin, rounded up) and how many of the given questions fit it.
+     * A question counts once, towards the most specific row it fits.
+     *
+     * @param  Collection<int, Question>|null  $questions
+     * @return array{rows: list<array{marks: float, type: string|null, units: list<int>, cos: list<string>, bloom: list<string>, difficulty: string|null, places: int, needed: int, have: int}>, needed: int, have: int, complete: bool}
+     */
+    public function demand(PaperRequest $request, ?Collection $questions = null): array
+    {
+        $rows = collect($request->blueprint->pattern()->leaves())
+            ->groupBy(fn (array $leaf) => json_encode([$leaf['marks'], $leaf['constraints']]))
+            ->map(fn (Collection $leaves) => [
+                'marks' => (float) $leaves->first()['marks'], ...$leaves->first()['constraints'],
+                'places' => $leaves->count(), 'needed' => (int) ceil($leaves->count() * (float) $request->margin), 'have' => 0,
+            ])
+            ->sortByDesc(fn (array $r) => count($r['units']) + count($r['cos']) + count($r['bloom']) + ($r['difficulty'] ? 1 : 0) + ($r['type'] ? 1 : 0))
+            ->values()->all();
+
+        foreach ($questions ?? [] as $q) {
+            foreach ($rows as $i => $row) {
+                if ($rows[$i]['have'] < $row['needed'] && $this->fits($q, $row)) {
+                    $rows[$i]['have']++;
+
+                    break;
+                }
+            }
+        }
+
+        $needed = array_sum(array_column($rows, 'needed'));
+        $have = array_sum(array_column($rows, 'have'));
+
+        return ['rows' => $rows, 'needed' => $needed, 'have' => $have, 'complete' => $have >= $needed];
+    }
+
+    /**
+     * @param  array<string, mixed>  $c  marks + constraints
+     */
+    public function fits(Question $q, array $c): bool
+    {
+        return abs((float) $q->marks - (float) $c['marks']) < 0.001
+            && ($c['type'] === null || $q->type === $c['type'])
+            && ($c['units'] === [] || in_array($q->unit, $c['units'], true))
+            && ($c['cos'] === [] || in_array($q->co_code, $c['cos'], true))
+            && ($c['bloom'] === [] || in_array($q->bloom_level, $c['bloom'], true))
+            && ($c['difficulty'] === null || $q->difficulty === $c['difficulty']);
     }
 
     /**
@@ -275,7 +368,10 @@ class PaperSettingService
         return DB::transaction(function () use ($request, $sections, $origin, $seed): QuestionPaper {
             $used = QuestionPaper::query()->where('paper_blueprint_id', $request->paper_blueprint_id)->pluck('set_code')->all();
             $code = array_values(array_diff(range('A', 'Z'), $used))[0] ?? throw new BusinessRuleException('Too many papers for this blueprint.', 'TOO_MANY_SETS', 422);
-            $paper = QuestionPaper::query()->create(['paper_blueprint_id' => $request->paper_blueprint_id, 'course_id' => $request->course_id, 'set_code' => $code, 'seed' => $seed, 'paper_request_id' => $request->id, 'origin' => $origin]);
+            $paper = QuestionPaper::query()->create([
+                'paper_blueprint_id' => $request->paper_blueprint_id, 'course_id' => $request->course_id, 'set_code' => $code, 'seed' => $seed, 'paper_request_id' => $request->id, 'origin' => $origin,
+                'exam_schedule_id' => $request->exam_schedule_id, 'exam_title' => $request->exam_title, 'exam_date' => $request->exam_date, 'starts_at' => $request->starts_at, 'ends_at' => $request->ends_at,
+            ]);
 
             foreach ($sections as $section => $ids) {
                 foreach ($ids as $position => $id) {

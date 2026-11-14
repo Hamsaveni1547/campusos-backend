@@ -190,11 +190,11 @@ class QuestionBankController extends Controller
      */
     public function exams(Request $request, string $course): JsonResponse
     {
-        Gate::authorize(P::PapersSet);
+        $this->authorizeAny($request, [P::PapersSet, P::RequestsManage]);
         $schedules = ExamSchedule::query()->with('cycle')->where('course_id', $this->course($course)->id)
             ->whereHas('cycle', fn ($query) => $query->where('status', '!=', 'published'))->orderBy('exam_date')->get();
 
-        return ApiResponse::list($schedules, fn (ExamSchedule $s): array => ['id' => $s->ulid, 'cycle' => $s->cycle->name, 'date' => $s->exam_date->toDateString(), 'starts_at' => substr($s->starts_at, 0, 5)]);
+        return ApiResponse::list($schedules, fn (ExamSchedule $s): array => ['id' => $s->ulid, 'cycle' => $s->cycle->name, 'date' => $s->exam_date->toDateString(), 'starts_at' => substr($s->starts_at, 0, 5), 'ends_at' => substr($s->ends_at, 0, 5)]);
     }
 
     // ----- papers ----------------------------------------------------------

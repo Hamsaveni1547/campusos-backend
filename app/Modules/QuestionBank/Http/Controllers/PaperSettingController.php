@@ -4,6 +4,7 @@ namespace App\Modules\QuestionBank\Http\Controllers;
 
 use App\Models\User;
 use App\Modules\Assessment\Models\CourseOutcome;
+use App\Modules\Exams\Models\ExamSchedule;
 use App\Modules\HR\Models\Employee;
 use App\Modules\QuestionBank\Authorization\QuestionBankPermissions as P;
 use App\Modules\QuestionBank\Models\PaperBlueprint;
@@ -59,12 +60,21 @@ class PaperSettingController extends Controller
             'course_id' => ['required', 'string', 'size:26'], 'blueprint_id' => ['required', 'string', 'size:26'], 'title' => ['required', 'string', 'max:150'],
             'deadline' => ['required', 'date', 'after_or_equal:today'], 'instructions' => ['nullable', 'string', 'max:2000'], 'min_submissions' => ['required', 'integer', 'min:1', 'max:10'],
             'setter_ids' => ['required', 'array', 'min:1', 'max:10'], 'setter_ids.*' => ['string', 'size:26'],
+            'margin' => ['nullable', 'numeric', 'min:1', 'max:3'],
+            'exam_schedule_id' => ['nullable', 'string', 'size:26'],
+            'exam_title' => ['nullable', 'string', 'max:150'], 'exam_date' => ['nullable', 'date'],
+            'starts_at' => ['nullable', 'date_format:H:i'], 'ends_at' => ['nullable', 'date_format:H:i', 'after:starts_at'],
         ]);
         $course = $this->bank->accessibleCourse($this->user($request), $v['course_id']);
         $blueprint = PaperBlueprint::query()->where('ulid', $v['blueprint_id'])->firstOrFail();
         $setters = Employee::query()->with('user')->whereIn('ulid', $v['setter_ids'])->get()->pluck('user')->filter()->values();
 
-        $paperRequest = $this->setting->create($course, $blueprint, ['title' => $v['title'], 'deadline' => $v['deadline'], 'instructions' => $v['instructions'] ?? null, 'min_submissions' => (int) $v['min_submissions']], $setters, $this->user($request));
+        $schedule = isset($v['exam_schedule_id']) ? ExamSchedule::query()->where('ulid', $v['exam_schedule_id'])->firstOrFail() : null;
+        $paperRequest = $this->setting->create($course, $blueprint, [
+            'title' => $v['title'], 'deadline' => $v['deadline'], 'instructions' => $v['instructions'] ?? null, 'min_submissions' => (int) $v['min_submissions'], 'margin' => (float) ($v['margin'] ?? 1),
+            'exam_schedule_id' => $schedule?->id,
+            ...($schedule === null ? ['exam_title' => $v['exam_title'] ?? null, 'exam_date' => $v['exam_date'] ?? null, 'starts_at' => $v['starts_at'] ?? null, 'ends_at' => $v['ends_at'] ?? null] : []),
+        ], $setters, $this->user($request));
 
         return $this->show($request, $paperRequest, 201);
     }
@@ -81,10 +91,13 @@ class PaperSettingController extends Controller
             ...$this->summary($paperRequest),
             'instructions' => $paperRequest->instructions,
             'min_submissions' => $paperRequest->min_submissions,
-            'blueprint' => ['id' => $paperRequest->blueprint->ulid, 'name' => $paperRequest->blueprint->name, 'sections' => $paperRequest->blueprint->sections, 'total_marks' => $paperRequest->blueprint->totalMarks()],
+            'blueprint' => ['id' => $paperRequest->blueprint->ulid, 'name' => $paperRequest->blueprint->name, 'sections' => $paperRequest->blueprint->sections, 'total_marks' => $paperRequest->blueprint->totalMarks(), 'duration_minutes' => $paperRequest->blueprint->duration_minutes, 'pattern' => (fn ($pt) => ['structure' => $pt->toArray(), 'instructions' => $pt->instructions(), 'answerable_marks' => $pt->answerableMarks()])($paperRequest->blueprint->pattern())],
+            'margin' => (float) $paperRequest->margin,
+            'demand' => $this->setting->demand($paperRequest),
             'setters' => $paperRequest->setters->map(fn (PaperRequestSetter $s) => [
                 'id' => $s->ulid, 'name' => $s->user->name, 'status' => $s->status, 'submitted_at' => $s->submitted_at?->toIso8601String(),
                 'questions' => $s->questions->count(), 'coverage' => $this->setting->coverage($paperRequest->blueprint, $s->questions),
+                'demand' => (fn ($d) => ['needed' => $d['needed'], 'have' => $d['have'], 'complete' => $d['complete']])($this->setting->demand($paperRequest, $s->questions)),
             ])->values(),
             'pool' => $this->setting->coverage($paperRequest->blueprint, $this->setting->pool($paperRequest)),
             'papers' => $paperRequest->papers->sortBy('set_code')->map(fn (QuestionPaper $p) => ['id' => $p->ulid, 'set_code' => $p->set_code, 'origin' => $p->origin, 'status' => $p->status, 'final' => $p->id === $paperRequest->final_paper_id, 'stats' => $this->setting->stats($p)])->values(),
@@ -147,6 +160,16 @@ class PaperSettingController extends Controller
         return $this->show($request, $paperRequest->refresh());
     }
 
+    /**
+     * Remind setters who have not submitted yet.
+     */
+    public function remind(Request $request, PaperRequest $paperRequest): JsonResponse
+    {
+        $this->authorizeManage($request, $paperRequest);
+
+        return ApiResponse::data(['reminded' => $this->setting->remind($paperRequest)]);
+    }
+
     // ----- setter -----------------------------------------------------------
 
     /**
@@ -162,7 +185,8 @@ class PaperSettingController extends Controller
             ...$this->summary($paperRequest),
             'instructions' => $paperRequest->instructions,
             'my_status' => $setter->status,
-            'blueprint' => ['name' => $paperRequest->blueprint->name, 'sections' => $paperRequest->blueprint->sections, 'total_marks' => $paperRequest->blueprint->totalMarks()],
+            'blueprint' => ['name' => $paperRequest->blueprint->name, 'sections' => $paperRequest->blueprint->sections, 'total_marks' => $paperRequest->blueprint->totalMarks(), 'duration_minutes' => $paperRequest->blueprint->duration_minutes, 'pattern' => (fn ($pt) => ['structure' => $pt->toArray(), 'instructions' => $pt->instructions(), 'answerable_marks' => $pt->answerableMarks()])($paperRequest->blueprint->pattern())],
+            'demand' => $this->setting->demand($paperRequest, $questions),
             'questions' => $questions->map(fn (Question $q) => $this->question($q))->values(),
             'coverage' => $this->setting->coverage($paperRequest->blueprint, $questions),
             'units' => $paperRequest->course->units->sortBy('number')->map(fn ($u): array => ['number' => $u->number, 'title' => $u->title])->values(),
@@ -244,7 +268,7 @@ class PaperSettingController extends Controller
      */
     private function summary(PaperRequest $r): array
     {
-        return ['id' => $r->ulid, 'title' => $r->title, 'course' => ['id' => $r->course->ulid, 'code' => $r->course->code, 'title' => $r->course->title], 'deadline' => $r->deadline->toDateString(), 'status' => $r->status, 'overdue' => $r->status === 'open' && $r->deadline->isPast() && ! $r->deadline->isToday()];
+        return ['id' => $r->ulid, 'title' => $r->title, 'course' => ['id' => $r->course->ulid, 'code' => $r->course->code, 'title' => $r->course->title], 'deadline' => $r->deadline->toDateString(), 'exam' => $r->exam(), 'status' => $r->status, 'overdue' => $r->status === 'open' && $r->deadline->isPast() && ! $r->deadline->isToday()];
     }
 
     /**
