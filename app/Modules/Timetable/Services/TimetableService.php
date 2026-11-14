@@ -416,6 +416,8 @@ class TimetableService
             'course' => ['code' => $entry->class->offering->course->code, 'title' => $entry->class->offering->course->title],
             'section' => $entry->class->section->batch->name.' '.$entry->class->section->name,
             'component' => $entry->component,
+            'is_locked' => (bool) $entry->is_locked,
+            'generated' => $entry->generation_id !== null,
             'teacher' => $entry->employee === null ? null : ['id' => $entry->employee->ulid, 'name' => $entry->employee->user->name],
             'room' => $entry->room === null ? null : ['id' => $entry->room->ulid, 'code' => $entry->room->code],
         ])->values()->all();
