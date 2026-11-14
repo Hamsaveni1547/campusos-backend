@@ -56,3 +56,12 @@ HOD / exam cell (`qbank.requests.manage`) asks selected faculty (setters) to sub
 | POST | `paper-requests/{id}/mine/submit` | the setter | Locks my questions |
 | GET | `question-papers/{id}/pdf` | as for viewing the paper | Printable paper with a verification code; sealed papers only in the release window; logged `printed` |
 | GET | `question-papers/{id}/answer-key.pdf` | setters/reviewers/managers before sealing; release holders from the window on | Scheme of evaluation; logged `answer_key` |
+
+## Question form helpers
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `courses/{course}/question-form` | question bank users of that course | `units[]{number, title, topics[]}`, `outcomes[]{code, description, bloom_level}` for dropdowns |
+| GET | `questions/{id}` | question bank users of that course | One question with `course` and `can_edit` (setters' unsubmitted questions are not shown) |
+
+Saving a question checks that `unit` is one of the course's syllabus units and `co_code` one of its outcomes (when the course has them): `UNIT_INVALID` / `OUTCOME_INVALID` (422). The paper-setter view (`paper-requests/{id}/mine`) also returns `units` and `outcomes`.
