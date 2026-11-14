@@ -17,6 +17,7 @@ use Database\Seeders\Demo\InstitutionSetupSeeder;
 use Database\Seeders\Demo\LeaveSeeder;
 use Database\Seeders\Demo\LibrarySeeder;
 use Database\Seeders\Demo\MentoringSeeder;
+use Database\Seeders\Demo\PaperSettingSeeder;
 use Database\Seeders\Demo\PastSemesterSeeder;
 use Database\Seeders\Demo\PayrollSeeder;
 use Database\Seeders\Demo\QuestionBankSeeder;
@@ -59,6 +60,7 @@ class DatabaseSeeder extends Seeder
             AssessmentSeeder::class,
             ExamSeeder::class,
             QuestionBankSeeder::class,
+            PaperSettingSeeder::class,
             AdmissionsSeeder::class,
             FeeSeeder::class,
             LeaveSeeder::class,
