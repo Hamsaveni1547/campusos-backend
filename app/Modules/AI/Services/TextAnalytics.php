@@ -34,27 +34,37 @@ class TextAnalytics
             $items = collect((array) ($this->ai->run('feedback', $user, fn ($m) => $this->tagger->tag($m, $texts))->json['items'] ?? []))->keyBy('id');
 
             foreach ($batch->values() as $i => $row) {
-                $tags = (array) ($items[$i + 1] ?? []);
-
-                if (! in_array($tags['sentiment'] ?? null, TextInsight::SENTIMENTS, true)) {
-                    continue;
-                }
-
-                TextInsight::query()->updateOrCreate(['source' => $row['source'], 'source_id' => $row['source_id']], [
-                    'institution_id' => $this->institution->id(),
-                    'label' => $row['label'],
-                    'department_id' => $row['department_id'],
-                    'employee_id' => $row['employee_id'],
-                    'sentiment' => $tags['sentiment'],
-                    'language' => in_array($tags['language'] ?? null, TextInsight::LANGUAGES, true) ? $tags['language'] : 'other',
-                    'topics' => collect((array) ($tags['topics'] ?? []))->map(fn ($t): string => mb_strtolower(trim((string) $t)))->filter()->unique()->take(3)->values()->all(),
-                    'written_on' => $row['written_on'],
-                ]);
-                $done++;
+                $done += $this->save($row, (array) ($items[$i + 1] ?? [])) ? 1 : 0;
             }
         }
 
         return $done;
+    }
+
+    /**
+     * Store tags for one pending text (also used by the demo seeder with known tags). False when the tags are unusable.
+     *
+     * @param  array{source: string, source_id: int, label: string|null, department_id: int|null, employee_id: int|null, written_on: string}  $row
+     * @param  array<string, mixed>  $tags  sentiment, language, topics
+     */
+    public function save(array $row, array $tags): bool
+    {
+        if (! in_array($tags['sentiment'] ?? null, TextInsight::SENTIMENTS, true)) {
+            return false;
+        }
+
+        TextInsight::query()->updateOrCreate(['source' => $row['source'], 'source_id' => $row['source_id']], [
+            'institution_id' => $this->institution->id(),
+            'label' => $row['label'],
+            'department_id' => $row['department_id'],
+            'employee_id' => $row['employee_id'],
+            'sentiment' => $tags['sentiment'],
+            'language' => in_array($tags['language'] ?? null, TextInsight::LANGUAGES, true) ? $tags['language'] : 'other',
+            'topics' => collect((array) ($tags['topics'] ?? []))->map(fn ($t): string => mb_strtolower(trim((string) $t)))->filter()->unique()->take(3)->values()->all(),
+            'written_on' => $row['written_on'],
+        ]);
+
+        return true;
     }
 
     public function pendingCount(): int
@@ -63,9 +73,11 @@ class TextAnalytics
     }
 
     /**
+     * Texts not tagged yet, oldest first.
+     *
      * @return Collection<int, array{source: string, source_id: int, text: string, label: string|null, department_id: int|null, employee_id: int|null, written_on: string}>
      */
-    private function pending(int $max): Collection
+    public function pending(int $max): Collection
     {
         $comments = $this->surveyComments()->limit($max)->get([
             'survey_answers.id', 'survey_answers.text', 'surveys.title', 'courses.department_id', 'survey_responses.submitted_on',

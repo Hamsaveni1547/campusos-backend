@@ -17,7 +17,14 @@ use Database\Seeders\Support\CampusSeeder;
  */
 class FeedbackSeeder extends CampusSeeder
 {
-    private const COMMENTS = ['More examples in class please', 'Very clear explanations', 'Pace is a little fast', 'Please share notes before class', 'Lab sessions are very useful', 'Good use of real-world cases'];
+    /** English, Kannada and mixed comments; AiDemoSeeder tags them for the Feedback mood page. */
+    public const COMMENTS = [
+        'More examples in class please', 'Very clear explanations', 'Pace is a little fast', 'Please share notes before class',
+        'Lab sessions are very useful', 'Good use of real-world cases', 'Lab computers are slow and many do not work',
+        'Too many assignments in the same week as IA tests', 'Projector in the classroom is not clear', 'Doubt clearing sessions before IA would help',
+        'ಪಾಠ ತುಂಬಾ ಚೆನ್ನಾಗಿ ಅರ್ಥವಾಗುತ್ತದೆ', 'ಪಾಠದ ವೇಗ ಸ್ವಲ್ಪ ಜಾಸ್ತಿ ಇದೆ', 'ಲ್ಯಾಬ್‌ನಲ್ಲಿ ಕಂಪ್ಯೂಟರ್‌ಗಳು ಕೆಲಸ ಮಾಡುತ್ತಿಲ್ಲ',
+        'Explains super, but notes ಬೇಗ ಕೊಡಿ', 'ಉದಾಹರಣೆಗಳು ಇನ್ನೂ ಹೆಚ್ಚು ಬೇಕು', 'Very supportive teacher, ತುಂಬಾ ಧನ್ಯವಾದಗಳು',
+    ];
 
     protected function seed(): void
     {
@@ -63,7 +70,7 @@ class FeedbackSeeder extends CampusSeeder
                     $feedback->submit($survey, $student->user, $pending['class'], [
                         $q1->ulid => 3 + $seed % 3, $q2->ulid => 2 + $seed % 4,
                         $q3->ulid => ['Too slow', 'Just right', 'Just right', 'Too fast'][$seed % 4],
-                        $q4->ulid => $seed % 3 === 0 ? self::COMMENTS[$seed % count(self::COMMENTS)] : null,
+                        $q4->ulid => $seed % 2 === 0 ? self::COMMENTS[$seed % count(self::COMMENTS)] : null,
                     ]);
                     $answered++;
                 } catch (BusinessRuleException) {
@@ -86,6 +93,8 @@ class FeedbackSeeder extends CampusSeeder
             [2, 'Infrastructure', 'Wi-Fi drops in the library', 'Wi-Fi disconnects every few minutes on the first floor of the library.', true, 'open'],
             [3, 'Examination', 'IA2 marks not updated', 'My IA2 marks for 22CS32 are not shown yet.', false, 'resolved'],
             [4, 'Harassment (ICC)', 'Request a confidential meeting', 'I would like to speak to the committee confidentially.', true, 'open'],
+            [5, 'Infrastructure', 'ಕ್ಯಾಂಟೀನ್ ಊಟದ ಗುಣಮಟ್ಟ', 'ಕ್ಯಾಂಟೀನ್‌ನಲ್ಲಿ ಊಟ ತಣ್ಣಗಿರುತ್ತದೆ ಮತ್ತು ರುಚಿ ಇಲ್ಲ. ದಯವಿಟ್ಟು ಗಮನಿಸಿ.', false, 'open'],
+            [1, 'Fees', 'Fee receipt not received', 'I paid the semester fee online last week but have not received the receipt yet.', false, 'in_progress'],
         ] as [$i, $category, $subject, $description, $anonymous, $outcome]) {
             $raiser = $students[$i]->user;
             $complaint = $this->as($raiser, fn (): Complaint => $feedback->raise($categories[$category], $subject, $description, $anonymous));

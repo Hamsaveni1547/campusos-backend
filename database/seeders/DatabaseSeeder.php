@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Modules\Identity\Actions\Roles\SyncSystemPermissions;
 use Database\Seeders\Demo\AdmissionsSeeder;
+use Database\Seeders\Demo\AiDemoSeeder;
 use Database\Seeders\Demo\AnnouncementSeeder;
 use Database\Seeders\Demo\AssessmentSeeder;
 use Database\Seeders\Demo\AssetSeeder;
@@ -67,6 +68,7 @@ class DatabaseSeeder extends Seeder
             FeedbackSeeder::class,
             MentoringSeeder::class,
             AnnouncementSeeder::class,
+            AiDemoSeeder::class,
         ]);
 
         $this->command?->table(['Sign in as', 'Email'], [
@@ -78,7 +80,8 @@ class DatabaseSeeder extends Seeder
             ['Office / admissions', 'office@ and admissions@'.CampusSeeder::DOMAIN],
             ['HR / accounts (fees) / library', 'hr@, accounts@, library@'.CampusSeeder::DOMAIN],
             ['Student', 'student@'.CampusSeeder::DOMAIN],
-            ['Applicant', 'applicant@'.CampusSeeder::DOMAIN],
+            ['Applicant (submitted, marks card for AI reading)', 'applicant@'.CampusSeeder::DOMAIN],
+            ['Candidate ready to pay the admission fee', 'hema.latha@'.CampusSeeder::DOMAIN],
             ['Platform admin', 'platform.admin@campusos.test'],
             ['Password (all)', CampusSeeder::DEMO_PASSWORD],
         ]);

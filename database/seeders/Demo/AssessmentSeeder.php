@@ -97,6 +97,9 @@ class AssessmentSeeder extends CampusSeeder
     }
 
     /**
+     * Out of 40. Students short of attendance (every 10th, see AttendanceSeeder) also score low, so the
+     * at-risk and learning-pathway screens have a clear story; every 10th + 1 is borderline.
+     *
      * @return array{marks: float|null, status: string}
      */
     private function mark(int $studentId, int $assessmentId): array
@@ -107,6 +110,10 @@ class AssessmentSeeder extends CampusSeeder
             return ['marks' => null, 'status' => 'absent'];
         }
 
-        return ['marks' => (float) (12 + $roll % 29), 'status' => 'present'];
+        return ['marks' => (float) match ($studentId % 10) {
+            0 => 6 + $roll % 10,
+            1 => 12 + $roll % 10,
+            default => 16 + $roll % 25,
+        }, 'status' => 'present'];
     }
 }
