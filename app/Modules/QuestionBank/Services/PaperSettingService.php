@@ -13,7 +13,7 @@ use App\Modules\QuestionBank\Models\QuestionPaper;
 use App\Modules\QuestionBank\Models\QuestionPaperItem;
 use App\Modules\QuestionBank\Notifications\PaperSettingNotification;
 use App\Modules\QuestionBank\Notifications\PaperSettingUpdateNotification;
-use App\Modules\QuestionBank\Support\PaperGenerator;
+use App\Modules\QuestionBank\Support\PaperComposer;
 use App\Shared\Exceptions\BusinessRuleException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -229,25 +229,36 @@ class PaperSettingService
     }
 
     /**
-     * Build `count` candidate papers by algorithm from the pooled questions, with no question repeated across them.
+     * Questions the composer may use: the setters' pool, or the whole course bank (active questions).
+     *
+     * @return Collection<int, Question>
+     */
+    public function source(PaperRequest $request, string $source): Collection
+    {
+        return $source === 'bank'
+            ? Question::query()->where('course_id', $request->course_id)->where('status', 'active')->get()
+            : $this->pool($request);
+    }
+
+    /**
+     * Build `count` candidate papers slot by slot, with no question repeated across them.
      *
      * @return Collection<int, QuestionPaper>
      */
-    public function generate(PaperRequest $request, int $count, User $user): Collection
+    public function generate(PaperRequest $request, int $count, User $user, string $source = 'pool'): Collection
     {
-        $this->assertBuildable($request);
-        $pool = $this->pool($request);
+        $this->assertComposable($request, $source);
+        $questions = $this->source($request, $source);
 
-        return DB::transaction(function () use ($request, $count, $pool): Collection {
+        return DB::transaction(function () use ($request, $count, $questions, $source): Collection {
             $taken = [];
             $papers = collect();
 
             for ($i = 0; $i < $count; $i++) {
                 $seed = random_int(1, 2_000_000_000);
-                $result = PaperGenerator::generate($this->sections($request->blueprint), $this->rows($pool), $taken, $seed);
-                $this->assertFilled($request->blueprint, $result['short']);
-                $papers->push($this->createPaper($request, $result['sections'], 'generated', $seed));
-                $taken = [...$taken, ...array_merge(...$result['sections'])];
+                $placed = $this->fillOrFail($request, $questions, [], $taken, [], $seed);
+                $papers->push($this->savePaper($request, null, $placed, [], 'generated', $source, $seed));
+                $taken = [...$taken, ...array_values($placed)];
             }
 
             return $papers;
@@ -255,34 +266,164 @@ class PaperSettingService
     }
 
     /**
-     * Equivalent samples of one paper: same pattern and the same unit spread per section, different questions where possible.
+     * Equivalent samples of one paper: every place gets a different question with the same unit and CO where the
+     * questions allow; locked places stay the same.
      *
      * @return Collection<int, QuestionPaper>
      */
     public function variants(PaperRequest $request, QuestionPaper $base, int $count): Collection
     {
-        $this->assertBuildable($request);
         abort_unless($base->paper_request_id === $request->id, 404);
-        $pool = $this->pool($request);
-        $baseItems = $base->items()->with('question')->get()->groupBy('section');
-        $taken = $base->items()->pluck('question_id')->all();
-        $papers = collect();
+        $source = $base->source ?? 'pool';
+        $this->assertComposable($request, $source);
+        $questions = $this->source($request, $source);
+        $items = $base->items()->with('question')->whereNotNull('slot_key')->get();
 
-        for ($i = 0; $i < $count; $i++) {
-            $seed = random_int(1, 2_000_000_000);
-            $sections = collect($this->sections($request->blueprint))->map(fn (array $s, int $index) => [...$s, 'units' => $baseItems->get($index, collect())->pluck('question.unit')->filter()->unique()->values()->all() ?: $s['units']])->all();
-            $result = PaperGenerator::generate($sections, $this->rows($pool), $taken, $seed);
-
-            if ($result['short'] !== null) {
-                $result = PaperGenerator::generate($this->sections($request->blueprint), $this->rows($pool), $taken, $seed);
-            }
-
-            $this->assertFilled($request->blueprint, $result['short']);
-            $papers->push($this->createPaper($request, $result['sections'], 'variant', $seed));
-            $taken = [...$taken, ...array_merge(...$result['sections'])];
+        if ($items->isEmpty()) {
+            throw new BusinessRuleException('Compose this paper on the pattern first.', 'NOT_COMPOSED', 422);
         }
 
-        return $papers;
+        $locked = $items->where('locked', true)->mapWithKeys(fn (QuestionPaperItem $i) => [$i->slot_key => $i->question_id])->all();
+        $targets = $items->mapWithKeys(fn (QuestionPaperItem $i) => [$i->slot_key => ['unit' => $i->question->unit, 'co' => $i->question->co_code]])->all();
+        $taken = $items->where('locked', false)->pluck('question_id')->all();
+
+        return DB::transaction(function () use ($request, $count, $questions, $locked, $targets, $taken, $source): Collection {
+            $papers = collect();
+
+            for ($i = 0; $i < $count; $i++) {
+                $seed = random_int(1, 2_000_000_000);
+                $placed = $this->fillOrFail($request, $questions, $locked, $taken, $targets, $seed);
+                $papers->push($this->savePaper($request, null, $placed, array_keys($locked), 'variant', $source, $seed));
+                $taken = [...$taken, ...array_values(array_diff_key($placed, $locked))];
+            }
+
+            return $papers;
+        });
+    }
+
+    /**
+     * Compose a paper on the pattern: place questions in chosen places (`placements` key => question id, null to
+     * clear), lock places, and optionally auto-fill the rest. Creates a new draft or updates `paper`.
+     *
+     * @param  array<string, int|null>  $placements
+     * @param  list<string>|null  $locked  null keeps the current locks
+     * @return array{paper: QuestionPaper, short: list<string>}
+     */
+    public function compose(PaperRequest $request, ?QuestionPaper $paper, string $source, array $placements, ?array $locked, bool $fill): array
+    {
+        $this->assertComposable($request, $source);
+
+        if ($paper !== null) {
+            abort_unless($paper->paper_request_id === $request->id, 404);
+
+            if ($paper->status !== 'draft') {
+                throw new BusinessRuleException('This paper is already sent for review.', 'INVALID_STATUS', 409);
+            }
+
+            $source = $paper->source ?? $source;
+        }
+
+        $leaves = collect($request->blueprint->pattern()->leaves())->keyBy('key');
+        $questions = $this->source($request, $source)->keyBy('id');
+        $current = $paper === null ? [] : $paper->items()->whereNotNull('slot_key')->pluck('question_id', 'slot_key')->all();
+        $placed = array_filter(array_replace($current, $placements), fn ($id) => $id !== null);
+
+        foreach ($placed as $key => $id) {
+            if (! $leaves->has($key)) {
+                throw new BusinessRuleException("There is no place \"{$key}\" in this pattern.", 'SLOT_UNKNOWN', 422, ['slot' => $key]);
+            }
+
+            if (! isset($questions[$id]) || ! PaperComposer::fits($this->row($questions[$id]), $leaves[$key]['marks'], $leaves[$key]['constraints'])) {
+                throw new BusinessRuleException("That question does not fit Q{$key}.", 'QUESTION_MISMATCH', 422, ['slot' => $key]);
+            }
+        }
+
+        if (count(array_unique($placed)) !== count($placed)) {
+            throw new BusinessRuleException('A question is used twice.', 'DUPLICATE_PICK', 422);
+        }
+
+        $short = [];
+
+        if ($fill) {
+            $seed = random_int(1, 2_000_000_000);
+            $result = PaperComposer::fill($leaves->values()->all(), $questions->map(fn (Question $q) => $this->row($q))->values()->all(), $placed, [], [], $seed);
+            [$placed, $short] = [$result['placed'], $result['short']];
+        }
+
+        $locked ??= $paper === null ? [] : $paper->items()->where('locked', true)->pluck('slot_key')->all();
+        $locked = array_values(array_intersect(array_map('strval', $locked), array_map('strval', array_keys($placed))));
+
+        return ['paper' => $this->savePaper($request, $paper, $placed, $locked, $paper?->origin ?? 'manual', $source, $paper?->seed ?? 0), 'short' => $short];
+    }
+
+    /**
+     * Places still empty in a composed paper.
+     *
+     * @return list<string>
+     */
+    public function emptyPlaces(QuestionPaper $paper): array
+    {
+        $filled = $paper->items()->whereNotNull('slot_key')->pluck('slot_key')->all();
+
+        return array_values(array_diff(array_column($paper->blueprint->pattern()->leaves(), 'key'), $filled));
+    }
+
+    /**
+     * @param  Collection<int, Question>  $questions
+     * @param  array<string, int>  $fixed
+     * @param  list<int>  $exclude
+     * @param  array<string, array{unit: int|null, co: string|null}>  $targets
+     * @return array<string, int>
+     */
+    private function fillOrFail(PaperRequest $request, Collection $questions, array $fixed, array $exclude, array $targets, int $seed): array
+    {
+        $result = PaperComposer::fill($request->blueprint->pattern()->leaves(), $questions->map(fn (Question $q) => $this->row($q))->values()->all(), $fixed, $exclude, $targets, $seed);
+
+        if ($result['short'] !== []) {
+            $key = $result['short'][0];
+
+            throw new BusinessRuleException("Not enough questions for Q{$key}. Ask setters for more, use the whole bank, or place one by hand.", 'NOT_ENOUGH_QUESTIONS', 422, ['slot' => $key, 'slots' => $result['short']]);
+        }
+
+        return $result['placed'];
+    }
+
+    /**
+     * @return array{id: int, marks: float, type: string, unit: int|null, co: string|null, bloom: string|null, difficulty: string, weightage: int|null}
+     */
+    public function row(Question $q): array
+    {
+        return ['id' => $q->id, 'marks' => (float) $q->marks, 'type' => $q->type, 'unit' => $q->unit, 'co' => $q->co_code, 'bloom' => $q->bloom_level, 'difficulty' => $q->difficulty, 'weightage' => $q->weightage];
+    }
+
+    /**
+     * @param  array<string, int>  $placed  place key => question id
+     * @param  list<string>  $locked
+     */
+    private function savePaper(PaperRequest $request, ?QuestionPaper $paper, array $placed, array $locked, string $origin, string $source, int $seed): QuestionPaper
+    {
+        return DB::transaction(function () use ($request, $paper, $placed, $locked, $origin, $source, $seed): QuestionPaper {
+            $paper ??= $this->createPaper($request, [], $origin, $seed);
+            $paper->forceFill(['source' => $source])->save();
+            $paper->items()->delete();
+            $legacy = $request->blueprint->pattern()->legacyIndex();
+            $order = array_flip(array_keys($legacy));
+
+            foreach ($placed as $key => $id) {
+                QuestionPaperItem::query()->create(['question_paper_id' => $paper->id, 'question_id' => $id, 'section' => $legacy[$key] ?? 0, 'position' => ($order[$key] ?? 0) + 1, 'slot_key' => (string) $key, 'locked' => in_array((string) $key, $locked, true)]);
+            }
+
+            return $paper;
+        });
+    }
+
+    private function assertComposable(PaperRequest $request, string $source): void
+    {
+        if ($source === 'pool') {
+            $this->assertBuildable($request);
+        } elseif ($request->status !== 'open') {
+            throw new BusinessRuleException('This request is already decided.', 'INVALID_STATUS', 409);
+        }
     }
 
     /**
@@ -347,6 +488,10 @@ class PaperSettingService
             throw new BusinessRuleException('This request is already decided.', 'INVALID_STATUS', 409);
         }
 
+        if ($paper->items()->whereNotNull('slot_key')->exists() && ($empty = $this->emptyPlaces($paper)) !== []) {
+            throw new BusinessRuleException('Fill every place first: Q'.implode(', Q', $empty).' empty.', 'PAPER_INCOMPLETE', 422, ['slots' => $empty]);
+        }
+
         DB::transaction(function () use ($request, $paper, $user): void {
             $request->papers()->whereKeyNot($paper->id)->where('status', 'draft')->each(function (QuestionPaper $other): void {
                 $other->items()->delete();
@@ -392,34 +537,6 @@ class PaperSettingService
             && (empty($section['units']) || in_array($q->unit, $section['units'], true))
             && (empty($section['bloom_levels']) || in_array($q->bloom_level, $section['bloom_levels'], true))
             && (empty($section['difficulty']) || $q->difficulty === $section['difficulty']);
-    }
-
-    /**
-     * @return list<array{type: string, marks: float, count: int, units: list<int>|null, bloom_levels: list<string>|null, difficulty: string|null}>
-     */
-    private function sections(PaperBlueprint $blueprint): array
-    {
-        return array_map(fn (array $s): array => ['type' => $s['type'], 'marks' => (float) $s['marks'], 'count' => (int) $s['count'], 'units' => $s['units'] ?? null, 'bloom_levels' => $s['bloom_levels'] ?? null, 'difficulty' => $s['difficulty'] ?? null], $blueprint->sections);
-    }
-
-    /**
-     * Higher-weightage questions first, so the generator prefers what setters marked important.
-     *
-     * @param  Collection<int, Question>  $pool
-     * @return list<array{id: int, type: string, marks: float, unit: int|null, bloom_level: string|null, difficulty: string}>
-     */
-    private function rows(Collection $pool): array
-    {
-        return $pool->sortByDesc(fn (Question $q) => $q->weightage ?? 0)->map(fn (Question $q): array => ['id' => $q->id, 'type' => $q->type, 'marks' => (float) $q->marks, 'unit' => $q->unit, 'bloom_level' => $q->bloom_level, 'difficulty' => $q->difficulty])->values()->all();
-    }
-
-    private function assertFilled(PaperBlueprint $blueprint, ?int $short): void
-    {
-        if ($short !== null) {
-            $name = $blueprint->sections[$short]['name'];
-
-            throw new BusinessRuleException('The submitted questions are not enough for "'.$name.'". Ask setters for more, or pick by hand.', 'NOT_ENOUGH_QUESTIONS', 422, ['section' => $name]);
-        }
     }
 
     private function assertBuildable(PaperRequest $request): void

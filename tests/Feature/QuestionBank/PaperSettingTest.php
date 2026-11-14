@@ -103,6 +103,23 @@ class PaperSettingTest extends TestCase
         $this->assertCount(2, $preview[0]['questions']);
         $this->assertNotNull($preview[0]['questions'][0]['answer']);
 
+        // Composer: place one question by hand and lock it, auto-fill the rest; a sample keeps the locked place.
+        $view = $this->api('GET', 'paper-requests/'.$request.'/composer', $admin)->assertOk()->assertJsonPath('data.paper', null)->assertJsonPath('data.source', 'pool')->assertJsonCount(3, 'data.places')->json('data');
+        $keys = array_column($view['places'], 'key');
+        $first = collect($view['questions'])->first(fn (array $q) => in_array($keys[0], $q['fits'], true));
+        $compose = 'paper-requests/'.$request.'/compose';
+        $this->api('POST', $compose, $admin, ['placements' => [$keys[0] => $long[0]]])->assertStatus(422)->assertJsonPath('code', 'QUESTION_MISMATCH');
+        $draft = $this->api('POST', $compose, $admin, ['placements' => [$keys[0] => $first['id']], 'locked' => [$keys[0]]])->assertCreated()
+            ->assertJsonPath('data.paper.empty', [$keys[1], $keys[2]])->json('data.paper.id');
+        $this->api('POST', 'paper-requests/'.$request.'/finalise', $admin, ['paper_id' => $draft])->assertStatus(422)->assertJsonPath('code', 'PAPER_INCOMPLETE');
+        $filled = $this->api('POST', $compose, $admin, ['paper_id' => $draft, 'fill' => true])->assertOk()->assertJsonPath('data.paper.empty', [])->assertJsonPath('data.short', [])->json('data.places');
+        $this->assertSame([$first['id'], true], [$filled[0]['question'], $filled[0]['locked']]);
+        $sample = collect($this->api('POST', 'paper-requests/'.$request.'/build', $admin, ['mode' => 'variants', 'base_paper_id' => $draft, 'count' => 1])->assertCreated()->json('data.papers'))->last();
+        $places = $this->api('GET', 'paper-requests/'.$request.'/composer?paper='.$sample['id'], $admin)->assertOk()->json('data.places');
+        $this->assertSame($first['id'], $places[0]['question'], 'the locked place is kept');
+        $this->assertNotSame($filled[2]['question'], $places[2]['question'], 'other places get a different question');
+        $this->api('GET', 'paper-requests/'.$request.'/composer?source=bank', $admin)->assertOk()->assertJsonPath('data.source', 'bank')->assertJsonCount(0, 'data.questions');
+
         // Choose the final paper: other candidates go, its questions join the bank, and it goes for review.
         $this->api('POST', 'paper-requests/'.$request.'/finalise', $admin, ['paper_id' => $papers[0]['id']])->assertOk()
             ->assertJsonPath('data.status', 'finalised')->assertJsonCount(1, 'data.papers')->assertJsonPath('data.papers.0.final', true)->assertJsonPath('data.papers.0.status', 'submitted');

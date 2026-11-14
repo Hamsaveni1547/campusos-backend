@@ -353,6 +353,25 @@ final class PaperPattern
         return array_values(array_map(fn ($g) => [...$g, 'units' => $g['units'] ?: null, 'bloom_levels' => $g['bloom_levels'] ?: null], $groups));
     }
 
+    /**
+     * Which of legacySections() each place belongs to, so composed papers still render in the flat views.
+     *
+     * @return array<string, int> place key => legacy section index
+     */
+    public function legacyIndex(): array
+    {
+        $groups = [];
+        $index = [];
+
+        foreach ($this->leaves() as $leaf) {
+            $type = (string) ($leaf['constraints']['type'] ?? '') ?: ($leaf['marks'] <= 2 ? 'short' : 'long');
+            $groups[$leaf['section'].'|'.$type.'|'.$leaf['marks']] ??= count($groups);
+            $index[$leaf['key']] = $groups[$leaf['section'].'|'.$type.'|'.$leaf['marks']];
+        }
+
+        return $index;
+    }
+
     // ----- internals --------------------------------------------------------
 
     /**

@@ -14,6 +14,7 @@ use App\Modules\QuestionBank\Models\Question;
 use App\Modules\QuestionBank\Models\QuestionPaper;
 use App\Modules\QuestionBank\Services\PaperSettingService;
 use App\Modules\QuestionBank\Services\QuestionBankService;
+use App\Modules\QuestionBank\Support\PaperComposer;
 use App\Shared\Documents\DocumentPdf;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Http\ApiResponse;
@@ -122,19 +123,82 @@ class PaperSettingController extends Controller
     {
         $this->authorizeManage($request, $paperRequest);
         $v = $request->validate([
-            'mode' => ['required', Rule::in(['generate', 'variants', 'manual'])], 'count' => ['nullable', 'integer', 'min:1', 'max:3'],
+            'mode' => ['required', Rule::in(['generate', 'variants', 'manual'])], 'count' => ['nullable', 'integer', 'min:1', 'max:3'], 'source' => ['nullable', Rule::in(['pool', 'bank'])],
             'base_paper_id' => ['required_if:mode,variants', 'nullable', 'string', 'size:26'], 'sections' => ['required_if:mode,manual', 'array'], 'sections.*' => ['array'], 'sections.*.*' => ['string', 'size:26'],
         ]);
         $count = (int) ($v['count'] ?? ($v['mode'] === 'variants' ? 2 : 3));
         $ids = Question::query()->whereIn('ulid', array_merge(...array_values($v['sections'] ?? [[]])))->pluck('id', 'ulid');
 
         match ($v['mode']) {
-            'generate' => $this->setting->generate($paperRequest, $count, $this->user($request)),
+            'generate' => $this->setting->generate($paperRequest, $count, $this->user($request), $v['source'] ?? 'pool'),
             'variants' => $this->setting->variants($paperRequest, QuestionPaper::query()->where('ulid', $v['base_paper_id'])->firstOrFail(), $count),
             'manual' => $this->setting->manual($paperRequest, array_map(fn (array $section) => array_map(fn (string $ulid) => (int) ($ids[$ulid] ?? 0), array_values($section)), array_values($v['sections']))),
         };
 
         return $this->show($request, $paperRequest->refresh(), 201);
+    }
+
+    /**
+     * The composer: every place of the pattern with its constraints and the question placed there (for `paper`, a
+     * draft of this request), plus the questions available from `source` (pool | bank) and which places each fits.
+     */
+    public function composer(Request $request, PaperRequest $paperRequest): JsonResponse
+    {
+        $this->authorizeManage($request, $paperRequest);
+        $v = $request->validate(['paper' => ['nullable', 'string', 'size:26'], 'source' => ['nullable', Rule::in(['pool', 'bank'])]]);
+        $paper = isset($v['paper']) ? $paperRequest->papers()->where('ulid', $v['paper'])->firstOrFail() : null;
+
+        return ApiResponse::data($this->composerData($paperRequest, $paper, $paper?->source ?? ($v['source'] ?? 'pool')));
+    }
+
+    /**
+     * Compose: `paper_id?` (else a new draft), `source` pool | bank, `placements` {place key: question id | null},
+     * `locked[]` place keys, `fill` (auto-fill empty places). Returns the composer for the paper, with `short[]`
+     * places auto-fill could not fill.
+     */
+    public function compose(Request $request, PaperRequest $paperRequest): JsonResponse
+    {
+        $this->authorizeManage($request, $paperRequest);
+        $v = $request->validate([
+            'paper_id' => ['nullable', 'string', 'size:26'], 'source' => ['nullable', Rule::in(['pool', 'bank'])],
+            'placements' => ['nullable', 'array'], 'placements.*' => ['nullable', 'string', 'size:26'],
+            'locked' => ['nullable', 'array'], 'locked.*' => ['string', 'max:12'], 'fill' => ['boolean'],
+        ]);
+        $paper = isset($v['paper_id']) ? $paperRequest->papers()->where('ulid', $v['paper_id'])->firstOrFail() : null;
+        $ids = Question::query()->whereIn('ulid', array_filter($v['placements'] ?? []))->pluck('id', 'ulid');
+        $placements = collect($v['placements'] ?? [])->mapWithKeys(fn (?string $ulid, $key) => [(string) $key => $ulid === null ? null : (int) ($ids[$ulid] ?? 0)])->all();
+
+        $result = $this->setting->compose($paperRequest, $paper, $v['source'] ?? 'pool', $placements, isset($v['locked']) ? array_values($v['locked']) : null, (bool) ($v['fill'] ?? false));
+
+        return ApiResponse::data([...$this->composerData($paperRequest, $result['paper'], $result['paper']->source ?? 'pool'), 'short' => $result['short']], $paper === null ? 201 : 200);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function composerData(PaperRequest $paperRequest, ?QuestionPaper $paper, string $source): array
+    {
+        $pattern = $paperRequest->blueprint->pattern();
+        $leaves = $pattern->leaves();
+        $items = $paper === null ? collect() : $paper->items()->whereNotNull('slot_key')->get()->keyBy('slot_key');
+        $questions = $this->setting->source($paperRequest, $source)->merge($paper === null ? [] : Question::query()->whereIn('id', $items->pluck('question_id'))->get())->unique('id')->sortBy(['unit', 'marks']);
+        $setters = $paperRequest->setters()->with('user')->get()->keyBy('id');
+        $byId = $questions->keyBy('id');
+
+        return [
+            'pattern' => ['structure' => $pattern->toArray(), 'instructions' => $pattern->instructions(), 'answerable_marks' => $pattern->answerableMarks()],
+            'source' => $source,
+            'paper' => $paper === null ? null : ['id' => $paper->ulid, 'set_code' => $paper->set_code, 'origin' => $paper->origin, 'status' => $paper->status, 'stats' => $this->setting->stats($paper), 'empty' => $this->setting->emptyPlaces($paper)],
+            'places' => array_map(fn (array $leaf) => [
+                ...$leaf,
+                'question' => isset($items[$leaf['key']]) ? ($byId[$items[$leaf['key']]->question_id]->ulid ?? null) : null,
+                'locked' => (bool) ($items[$leaf['key']]->locked ?? false),
+            ], $leaves),
+            'questions' => $questions->map(fn (Question $q) => [
+                ...$this->question($q), 'setter' => $setters[$q->paper_request_setter_id]->user->name ?? null,
+                'fits' => array_values(array_column(array_filter($leaves, fn (array $leaf) => PaperComposer::fits($this->setting->row($q), $leaf['marks'], $leaf['constraints'])), 'key')),
+            ])->values()->all(),
+        ];
     }
 
     /**
