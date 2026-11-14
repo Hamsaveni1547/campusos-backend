@@ -3,6 +3,7 @@
 namespace App\Modules\Reports\Http\Controllers;
 
 use App\Models\User;
+use App\Modules\Reports\Services\AttentionList;
 use App\Modules\Reports\Services\DashboardCards;
 use App\Shared\Http\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -24,5 +25,17 @@ class DashboardController extends Controller
         $user = $request->user();
 
         return ApiResponse::data(['cards' => $cards->for($user)]);
+    }
+
+    /**
+     * Things waiting on me now (only non-zero, most urgent first): `key`, `label`, `count`, `urgent`, `hint`, `link` (a screen name).
+     * Also drives the sidebar count badges.
+     */
+    public function attention(Request $request, AttentionList $attention): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return ApiResponse::data(['items' => $attention->for($user)]);
     }
 }
