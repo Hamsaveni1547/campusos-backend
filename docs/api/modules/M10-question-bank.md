@@ -45,17 +45,22 @@ HOD / exam cell (`qbank.requests.manage`) asks selected faculty (setters) to sub
 | Method | Path | Who | Notes |
 |---|---|---|---|
 | GET | `paper-requests` | signed in | `requests[]` I manage, `invitations[]` where I am a setter (`my_status` invited\|in_progress\|submitted) |
-| POST | `paper-requests` | `qbank.requests.manage` | `course_id`, `blueprint_id`, `title`, `deadline`, `instructions?`, `min_submissions`, `setter_ids[]` (employees). Setters are notified |
+| POST | `paper-requests` | `qbank.requests.manage` | `course_id`, `blueprint_id`, `title`, `deadline`, `instructions?`, `min_submissions`, `setter_ids[]` (employees), `margin?` 1–3 (questions per place, default 1), and the exam: `exam_schedule_id` (timetabled exam of this course) **or** `exam_title`, `exam_date`, `starts_at`, `ends_at` (H:i) for an IA test. Errors: `EXAM_REQUIRED`, `SCHEDULE_MISMATCH`, `PATTERN_INVALID`, `TOO_FEW_SETTERS` (422). Setters are notified |
 | GET | `paper-requests/{id}` | manager | Board: `setters[]` (status, questions, `coverage`), `pool` coverage, `papers[]` with `stats` (marks by unit and CO, Bloom, difficulty, average weightage, setters used) |
+| POST | `paper-requests/{id}/remind` | manager | Notifies setters who have not submitted; returns `reminded` (count). Throttled 5/min |
 | GET | `paper-requests/{id}/pool` | manager | Pooled questions with answers and setter, for picking by hand |
 | POST | `paper-requests/{id}/build` | manager | `mode` generate (`count`) \| variants (`base_paper_id`, `count`: same pattern and unit spread) \| manual (`sections[][]` question ids). Needs `min_submissions` setters submitted |
 | GET | `paper-requests/{id}/papers/{paper}` | manager | Candidate content with answers |
 | POST | `paper-requests/{id}/finalise` | manager | `paper_id`: other candidates removed, its questions join the bank, the paper goes to review (then seal and timed release as before) |
-| GET | `paper-requests/{id}/mine` | the setter | Blueprint, my questions, `coverage` (sections needed vs available, units, COs, marks, `ready`) |
+| GET | `paper-requests/{id}/mine` | the setter | Blueprint (with `pattern`), my questions, `coverage` (sections needed vs available, units, COs, marks, `ready`), `demand` (see below) |
 | POST / PATCH / DELETE | `paper-requests/{id}/mine/questions[/{q}]` | the setter | `unit`, `type`, `marks`, `co_code?`, `bloom_level?`, `difficulty`, `weightage?` 1–5, `text`, `options?`, `answer?` |
 | POST | `paper-requests/{id}/mine/submit` | the setter | Locks my questions |
 | GET | `question-papers/{id}/pdf` | as for viewing the paper | Printable paper with a verification code; sealed papers only in the release window; logged `printed` |
 | GET | `question-papers/{id}/answer-key.pdf` | setters/reviewers/managers before sealing; release holders from the window on | Scheme of evaluation; logged `answer_key` |
+
+Every request summary carries `exam {title, date, starts_at, ends_at, scheduled}`; papers built from the request copy the exam, so the timed release works for IA tests too. The board adds `margin`, `blueprint.pattern`, `demand` and per-setter `demand {needed, have, complete}`.
+
+`demand` = `{rows[], needed, have, complete}`. One row per kind of place in the pattern (same marks and constraints): `marks`, `type`, `units[]`, `cos[]`, `bloom[]`, `difficulty`, `places`, `needed` (= ceil(places × margin)), `have`. Each question counts once, towards the most specific row it fits. A setter submitting notifies the person who created the request (`qbank.paper_setting_update`).
 
 ## Question form helpers
 
