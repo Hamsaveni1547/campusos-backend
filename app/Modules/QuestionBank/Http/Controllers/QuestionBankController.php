@@ -237,7 +237,17 @@ class QuestionBankController extends Controller
      */
     public function content(Request $request, QuestionPaper $paper): JsonResponse
     {
-        return ApiResponse::data($this->bank->content($paper, $this->user($request), $request->ip()));
+        $content = $this->bank->content($paper, $this->user($request), $request->ip());
+
+        return ApiResponse::data([...$content, 'layout' => $this->bank->layout($paper, $content['sections'], false)]);
+    }
+
+    /**
+     * The answer key (scheme of evaluation) as a printed layout, for the on-screen preview. Logged.
+     */
+    public function answerKey(Request $request, QuestionPaper $paper): JsonResponse
+    {
+        return ApiResponse::data(['layout' => $this->bank->layout($paper, $this->bank->answerKey($paper, $this->user($request), $request->ip()), true)]);
     }
 
     /**

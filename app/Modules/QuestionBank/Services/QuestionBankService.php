@@ -18,9 +18,12 @@ use App\Modules\QuestionBank\Models\QuestionPaperItem;
 use App\Modules\QuestionBank\Notifications\PaperSettingUpdateNotification;
 use App\Modules\QuestionBank\Support\PaperCrypto;
 use App\Modules\QuestionBank\Support\PaperGenerator;
+use App\Modules\QuestionBank\Support\PaperLayout;
 use App\Shared\Authorization\DepartmentScope;
 use App\Shared\Exceptions\BusinessRuleException;
+use App\Shared\Files\FileStorage;
 use App\Shared\Settings\SettingsRepository;
+use App\Shared\Tenancy\CurrentInstitution;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -31,7 +34,7 @@ use Illuminate\Support\Facades\Notification;
  */
 class QuestionBankService
 {
-    public function __construct(private PaperCrypto $crypto, private SettingsRepository $settings) {}
+    public function __construct(private PaperCrypto $crypto, private SettingsRepository $settings, private CurrentInstitution $institutions, private FileStorage $files) {}
 
     // ----- access ----------------------------------------------------------
 
@@ -420,9 +423,42 @@ class QuestionBankService
                     'marks' => (float) $item->question->marks,
                     'co_code' => $item->question->co_code,
                     'bloom_level' => $item->question->bloom_level,
+                    'slot' => $item->slot_key,
                 ];
             })->values()->all(),
         ])->values()->all();
+    }
+
+    /**
+     * The printed layout of a paper (A4 preview and PDF) from content already fetched through content() or answerKey().
+     *
+     * @param  list<array<string, mixed>>  $sections
+     * @return array<string, mixed>
+     */
+    public function layout(QuestionPaper $paper, array $sections, bool $answers, bool $withLogo = false): array
+    {
+        $paper->loadMissing('course.department', 'blueprint', 'schedule.cycle');
+        $institution = $this->institutions->require();
+        $exam = $paper->schedule !== null
+            ? ['title' => $paper->schedule->cycle->name, 'date' => $paper->schedule->exam_date->toDateString(), 'starts_at' => substr($paper->schedule->starts_at, 0, 5), 'ends_at' => substr($paper->schedule->ends_at, 0, 5)]
+            : ['title' => (string) $paper->exam_title, 'date' => $paper->exam_date?->toDateString(), 'starts_at' => $paper->starts_at === null ? null : substr($paper->starts_at, 0, 5), 'ends_at' => $paper->ends_at === null ? null : substr($paper->ends_at, 0, 5)];
+        $logo = null;
+
+        if ($withLogo && $institution->logo !== null) {
+            try {
+                $logo = 'data:'.$institution->logo->mime_type.';base64,'.base64_encode($this->files->contents($institution->logo));
+            } catch (\Throwable) {
+                $logo = null;
+            }
+        }
+
+        return PaperLayout::make($paper->blueprint->pattern(), $sections, [
+            'institution' => $institution->name, 'affiliation' => $institution->affiliation, 'logo' => $logo,
+            'exam' => $exam['title'] ?: ($paper->blueprint->name), 'date' => $exam['date'], 'starts_at' => $exam['starts_at'], 'ends_at' => $exam['ends_at'],
+            'duration_minutes' => (int) $paper->blueprint->duration_minutes,
+            'course_code' => $paper->course->code, 'course_title' => $paper->course->title, 'department' => $paper->course->department?->name,
+            'set_code' => $paper->set_code,
+        ], $answers);
     }
 
     private function log(QuestionPaper $paper, User $user, string $action, ?string $ip): void

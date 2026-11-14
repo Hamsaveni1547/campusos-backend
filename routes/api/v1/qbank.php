@@ -38,6 +38,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::get('question-papers/{paper}', [QuestionBankController::class, 'show'])->name('question-papers.show');
     Route::delete('question-papers/{paper}', [QuestionBankController::class, 'destroy'])->name('question-papers.destroy');
     Route::get('question-papers/{paper}/content', [QuestionBankController::class, 'content'])->name('question-papers.content');
+    Route::get('question-papers/{paper}/answer-key', [QuestionBankController::class, 'answerKey'])->middleware('throttle:20,1')->name('question-papers.answer-key-layout');
     Route::get('question-papers/{paper}/access-logs', [QuestionBankController::class, 'logs'])->name('question-papers.logs');
     Route::post('question-papers/{paper}/{action}', [QuestionBankController::class, 'transition'])->whereIn('action', ['submit', 'review', 'seal'])->name('question-papers.transition');
 });

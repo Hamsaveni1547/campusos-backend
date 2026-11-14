@@ -103,6 +103,8 @@ class PaperSettingTest extends TestCase
         $preview = $this->api('GET', 'paper-requests/'.$request.'/papers/'.$papers[0]['id'], $admin)->assertOk()->json('data.sections');
         $this->assertCount(2, $preview[0]['questions']);
         $this->assertNotNull($preview[0]['questions'][0]['answer']);
+        $this->api('GET', 'paper-requests/'.$request.'/papers/'.$papers[0]['id'], $admin)->assertJsonPath('data.layout.header.exam', 'Second Internal Assessment Test')
+            ->assertJsonPath('data.layout.header.max_marks', 14)->assertJsonPath('data.layout.sections.1.rows.0.number', '3')->assertJsonPath('data.layout.columns.co', true);
 
         // Composer: place one question by hand and lock it, auto-fill the rest; a sample keeps the locked place.
         $view = $this->api('GET', 'paper-requests/'.$request.'/composer', $admin)->assertOk()->assertJsonPath('data.paper', null)->assertJsonPath('data.source', 'pool')->assertJsonCount(3, 'data.places')->json('data');
@@ -137,6 +139,8 @@ class PaperSettingTest extends TestCase
         $this->api('GET', 'question-papers/'.$papers[0]['id'].'/answer-key.pdf', $admin)->assertOk()->assertHeader('content-type', 'application/pdf');
         $this->api('GET', 'question-papers/'.$papers[0]['id'].'/pdf', $asha)->assertForbidden();
         $this->assertSame(['viewed', 'printed', 'answer_key'], PaperAccessLog::query()->orderBy('id')->pluck('action')->all());
+        $this->api('GET', 'question-papers/'.$papers[0]['id'].'/answer-key', $admin)->assertOk()->assertJsonPath('data.layout.answers', true)->assertJsonPath('data.layout.header.set_code', $papers[0]['set_code']);
+        $this->api('GET', 'question-papers/'.$papers[0]['id'].'/content', $admin)->assertOk()->assertJsonPath('data.layout.answers', false)->assertJsonPath('data.layout.sections.0.rows.0.answer', null);
 
         // The exam cell returns it: the HOD is told why, and the request reopens so the paper can be changed.
         $move = fn (string $action, array $body = []) => $this->api('POST', 'question-papers/'.$papers[0]['id'].'/'.$action, $examiner, $body);

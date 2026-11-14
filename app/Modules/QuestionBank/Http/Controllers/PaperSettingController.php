@@ -209,7 +209,7 @@ class PaperSettingController extends Controller
         $this->authorizeManage($request, $paperRequest);
         abort_unless($paper->paper_request_id === $paperRequest->id, 404);
 
-        return ApiResponse::data(['id' => $paper->ulid, 'set_code' => $paper->set_code, 'origin' => $paper->origin, 'status' => $paper->status, 'sections' => $this->bank->preview($paper), 'stats' => $this->setting->stats($paper)]);
+        return ApiResponse::data(['id' => $paper->ulid, 'set_code' => $paper->set_code, 'origin' => $paper->origin, 'status' => $paper->status, 'sections' => $sections = $this->bank->preview($paper), 'layout' => $this->bank->layout($paper, $sections, true), 'stats' => $this->setting->stats($paper)]);
     }
 
     /**
@@ -322,7 +322,7 @@ class PaperSettingController extends Controller
         $title = $kind.' — '.$paper->course->code.' '.$paper->course->title;
 
         return $pdf->download($answers ? 'answer_key' : 'question_paper', $paper->ulid, $title, 'Set '.$paper->set_code, 'pdf.question-paper',
-            ['paper' => $paper, 'sections' => $sections, 'answers' => $answers],
+            ['paper' => $paper, 'layout' => $this->bank->layout($paper, $sections, $answers, withLogo: true)],
             ['Course' => $paper->course->code, 'Set' => $paper->set_code, 'Total marks' => $paper->blueprint->totalMarks()],
             strtolower(($answers ? 'answer-key-' : 'question-paper-').$paper->course->code.'-'.$paper->set_code));
     }
