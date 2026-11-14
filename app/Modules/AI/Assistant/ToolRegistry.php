@@ -8,6 +8,7 @@ use App\Modules\AI\Assistant\Tools\LatestAnnouncements;
 use App\Modules\AI\Assistant\Tools\MyAttendance;
 use App\Modules\AI\Assistant\Tools\MyDashboard;
 use App\Modules\AI\Assistant\Tools\MyFees;
+use App\Modules\AI\Assistant\Tools\MyLearning;
 use App\Modules\AI\Assistant\Tools\MyLibraryLoans;
 use App\Modules\AI\Assistant\Tools\MyResults;
 use App\Modules\AI\Assistant\Tools\MyTimetable;
@@ -25,6 +26,7 @@ class ToolRegistry
         MyFees::class,
         MyResults::class,
         MyLibraryLoans::class,
+        MyLearning::class,
         ClassesToMark::class,
         MyDashboard::class,
         LatestAnnouncements::class,

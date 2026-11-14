@@ -94,6 +94,7 @@ enum SystemRole: string
                 'assets.*',
                 'feedback.*',
                 'mentoring.*',
+                'learning.*',
             ],
             self::Librarian => [
                 'ai.assistant.use',
@@ -125,6 +126,7 @@ enum SystemRole: string
                 'qbank.*',
             ],
             self::InstitutionHead => [
+                'learning.insights.view',
                 'ai.assistant.use',
                 'ai.usage.view',
                 'communication.announcements.publish_all',
@@ -172,6 +174,7 @@ enum SystemRole: string
                 'communication.announcements.publish',
             ],
             self::Hod => [
+                'learning.insights.view',
                 'ai.assistant.use',
                 'communication.announcements.publish',
                 'mentoring.allocate',
@@ -209,6 +212,7 @@ enum SystemRole: string
                 'qbank.papers.view',
             ],
             self::Faculty => [
+                'learning.insights.view',
                 'ai.assistant.use',
                 'communication.announcements.publish',
                 'mentoring.mentor',
@@ -225,6 +229,8 @@ enum SystemRole: string
             ],
             self::AdminStaff => [
                 'ai.assistant.use',
+                // Needed to give new students their role (you can only grant what you hold).
+                'learning.pathway.use',
                 'communication.announcements.publish_all',
                 'identity.users.view',
                 'institution.batches.manage',
@@ -259,7 +265,11 @@ enum SystemRole: string
                 'finance.payments.collect',
                 'finance.reports.view',
             ],
-            self::Student, self::Staff => [
+            self::Student => [
+                'ai.assistant.use',
+                'learning.pathway.use',
+            ],
+            self::Staff => [
                 'ai.assistant.use',
             ],
             default => [],

@@ -19,7 +19,7 @@ use Illuminate\Support\Facades\Cache;
 class AiGateway
 {
     /** Features that can be switched off in settings (group "ai"). */
-    public const FEATURES = ['writing', 'complaints', 'feedback', 'assistant', 'documents', 'questions', 'insights'];
+    public const FEATURES = ['writing', 'complaints', 'feedback', 'assistant', 'documents', 'questions', 'insights', 'learning'];
 
     public function __construct(private LanguageModel $model, private SettingsRepository $settings, private CurrentInstitution $institution) {}
 

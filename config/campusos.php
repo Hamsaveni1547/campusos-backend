@@ -15,6 +15,7 @@ use App\Modules\HR\Imports\EmployeeImporter;
 use App\Modules\Identity\Authorization\IdentityPermissions;
 use App\Modules\Identity\Imports\UserImporter;
 use App\Modules\Institution\Authorization\InstitutionPermissions;
+use App\Modules\Learning\Authorization\LearningPermissions;
 use App\Modules\Leave\Authorization\LeavePermissions;
 use App\Modules\Library\Authorization\LibraryPermissions;
 use App\Modules\Library\Imports\LibraryBookImporter;
@@ -156,6 +157,7 @@ return [
         FeedbackPermissions::class,
         MentoringPermissions::class,
         AIPermissions::class,
+        LearningPermissions::class,
     ],
 
     /*
