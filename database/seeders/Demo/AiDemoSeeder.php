@@ -8,9 +8,14 @@ use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Models\ApplicationDocument;
 use App\Modules\AI\Services\TextAnalytics;
 use App\Modules\Assessment\Models\CourseOutcome;
+use App\Modules\HR\Models\Employee;
 use App\Modules\Learning\Models\LearningGoal;
 use App\Modules\Learning\Models\QuizAttempt;
 use App\Modules\Mentoring\Services\RiskScorer;
+use App\Modules\QuestionBank\Models\PaperBlueprint;
+use App\Modules\QuestionBank\Models\PaperRequest;
+use App\Modules\QuestionBank\Models\PaperRequestSetter;
+use App\Modules\QuestionBank\Services\PaperSettingService;
 use App\Modules\Students\Models\Student;
 use App\Shared\Files\FileStorage;
 use Database\Seeders\Support\CampusSeeder;
@@ -75,6 +80,7 @@ class AiDemoSeeder extends CampusSeeder
         $this->marksCard();
         $tagged = $this->tags();
         $this->learning();
+        $this->paperSetting();
         app(RiskScorer::class)->refresh(Student::query()->where('status', 'active')->get());
 
         $this->command?->info("AI demo data seeded: {$tagged} comments and complaints tagged.");
@@ -185,6 +191,47 @@ class AiDemoSeeder extends CampusSeeder
         $questions = collect(range(1, 5))->map(fn (int $n) => ['text' => "Sample practice question {$n} on {$outcome->code}?", 'options' => ['Option A', 'Option B', 'Option C', 'Option D'], 'answer' => $n % 4, 'hint' => 'Revise the unit notes for this outcome.', 'source' => 'ai'])->all();
         $attempt = QuizAttempt::query()->create(['institution_id' => $student->institution_id, 'student_id' => $student->id, 'course_id' => $outcome->course_id, 'co_code' => $outcome->code, 'questions' => $questions, 'total' => 5]);
         $attempt->forceFill(['answers' => [1, 2, 0, 0, 1], 'score' => 3, 'completed_at' => now()->subDays(2)])->save();
+    }
+
+    /**
+     * A paper-setting request in progress: three CSE setters for DBMS IA2, two have submitted, one is still working.
+     */
+    private function paperSetting(): void
+    {
+        $course = Course::query()->with('department')->where('code', 'like', '%CS51')->first();
+
+        if ($course === null || PaperRequest::query()->exists()) {
+            return;
+        }
+
+        $hod = $this->user('hod.'.strtolower($course->department->code).'@'.self::DOMAIN);
+        $setters = Employee::query()->with('user')->where('department_id', $course->department_id)->where('staff_type', 'teaching')->where('user_id', '!=', $hod->id)->orderBy('id')->limit(3)->get()->pluck('user');
+
+        if ($setters->count() < 3) {
+            return;
+        }
+
+        $service = app(PaperSettingService::class);
+        $blueprint = $this->as($hod, fn () => PaperBlueprint::query()->create(['course_id' => $course->id, 'name' => 'IA2 paper (30 marks)', 'duration_minutes' => 75, 'avoid_recent_papers' => 0, 'sections' => [
+            ['name' => 'Part A', 'type' => 'short', 'marks' => 2.0, 'count' => 5, 'attempt' => null, 'units' => null, 'bloom_levels' => null, 'difficulty' => null],
+            ['name' => 'Part B', 'type' => 'long', 'marks' => 10.0, 'count' => 2, 'attempt' => null, 'units' => null, 'bloom_levels' => null, 'difficulty' => null],
+        ]]));
+        $request = $this->as($hod, fn () => $service->create($course, $blueprint, ['title' => 'IA2 paper · '.$course->code, 'deadline' => now()->addDays(5)->toDateString(), 'instructions' => 'Cover units 3 to 5; include at least one design question.', 'min_submissions' => 2], $setters, $this->fresh($hod)));
+
+        $topics = ['functional dependency', 'normal forms', 'lossless join', 'transaction', 'serializability', 'two-phase locking', 'deadlock', 'recovery log', 'indexing', 'B+ tree'];
+
+        foreach ($setters->take(2)->values() as $n => $user) {
+            $row = PaperRequestSetter::query()->where('paper_request_id', $request->id)->where('user_id', $user->id)->firstOrFail();
+            $this->as($user, function () use ($service, $row, $user, $topics, $n): void {
+                foreach (array_slice($topics, $n * 4, 6) as $i => $topic) {
+                    $service->saveQuestion($row, ['unit' => 3 + $i % 3, 'type' => 'short', 'marks' => 2, 'co_code' => 'CO'.(1 + $i % 3), 'bloom_level' => $i % 2 ? 'understand' : 'remember', 'difficulty' => 'easy', 'weightage' => 1 + ($i + $n) % 5, 'text' => 'Setter '.($n + 1).': explain '.$topic.' briefly.', 'answer' => 'Key points on '.$topic.'.'], $this->fresh($user));
+                }
+                foreach (['Normalise the given relation up to BCNF, showing each step.', 'Design an ER model for a hospital and map it to tables.', 'Explain conflict serializability with a precedence graph example.'] as $i => $text) {
+                    $service->saveQuestion($row, ['unit' => 3 + $i, 'type' => 'long', 'marks' => 10, 'co_code' => 'CO3', 'bloom_level' => 'apply', 'difficulty' => 'medium', 'weightage' => 3 + $i % 3, 'text' => 'Setter '.($n + 1).': '.$text, 'answer' => 'Scheme: steps and final answer (10 marks).'], $this->fresh($user));
+                }
+                $service->submit($row->refresh());
+            });
+        }
     }
 
     private function tags(): int
