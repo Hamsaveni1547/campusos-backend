@@ -83,6 +83,6 @@ Questions are numbered across the paper and parts lettered automatically. Checks
 | Method | Path | Who | Notes |
 |---|---|---|---|
 | GET | `qbank/pattern-templates` | `qbank.papers.set` or `qbank.requests.manage` | `vtu_see_100`, `ia_50`, `autonomous_see_100`, `two_section_choice_30`, each with `summary` |
-| POST | `paper-patterns/check` | same | `structure` → normalised `structure`, `issues[]{path, message}`, `answerable_marks`, `printed_marks`, `questions`, `places`, `instructions[]` (nothing saved) |
+| POST | `paper-patterns/check` | same | `structure` → normalised `structure`, `issues[]{path, message}`, `answerable_marks`, `section_marks[]`, `printed_marks`, `questions`, `places`, `instructions[]` (nothing saved) |
 | POST | `courses/{course}/paper-patterns` | same, own courses | `name`, `duration_minutes?`, `avoid_recent_papers?`, `structure` or `template`. Invalid → 422 `PATTERN_INVALID` with `context.issues` |
 | GET / PUT | `paper-patterns/{id}` | view: question bank users; edit: as above | PUT refused (409 `PATTERN_IN_USE`) once approved or sealed papers use it |

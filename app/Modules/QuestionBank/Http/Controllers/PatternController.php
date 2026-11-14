@@ -131,7 +131,7 @@ class PatternController extends Controller
     }
 
     /**
-     * @return array{issues: list<array{path: string, message: string}>, answerable_marks: float, printed_marks: float, questions: int, places: int, instructions: list<string>}
+     * @return array{issues: list<array{path: string, message: string}>, answerable_marks: float, section_marks: list<float>, printed_marks: float, questions: int, places: int, instructions: list<string>}
      */
     private function summary(PaperPattern $pattern): array
     {
@@ -140,6 +140,7 @@ class PatternController extends Controller
         return [
             'issues' => $pattern->issues(),
             'answerable_marks' => $pattern->answerableMarks(),
+            'section_marks' => array_map(fn (int $i) => $pattern->sectionMarks($i), array_keys($tree['sections'])),
             'printed_marks' => $pattern->printedMarks(),
             'questions' => collect($tree['sections'])->sum(fn ($s) => count($s['slots'])),
             'places' => count($pattern->leaves()),
