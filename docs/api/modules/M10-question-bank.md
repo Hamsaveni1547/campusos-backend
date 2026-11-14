@@ -70,6 +70,8 @@ Every request summary carries `exam {title, date, starts_at, ends_at, scheduled}
 
 A paper (`GET question-papers/{id}`) also returns `exam` for IA tests entered on the request (`id` null, `cycle` = test name), `request {id, title, status}` when built from a paper-setting request, and `can.compose` (a returned draft the user can change in the composer).
 
+**Printed layout.** `GET question-papers/{id}/content` and the candidate preview (`paper-requests/{id}/papers/{paper}`) return `layout`; `GET question-papers/{id}/answer-key` returns the answer-key `layout` (same access rules as the answer-key PDF, logged). `layout` = `header {institution, affiliation, logo, exam, date, starts_at, ends_at, duration_minutes, course_code, course_title, department, set_code, max_marks}`, `answers`, `instructions[]`, `columns {marks, level, co}`, `sections[] {title, rule, note, marks, rows[] {number, part, or_before, text, options, answer, marks, level (L1–L6), co}}`. The PDFs use the same layout: USN boxes, set code, Q.No | Question | M | L | C, OR rows, "Page x of y" and the verification code. Setter names, weightage, difficulty and internal ids never appear.
+
 ## Question form helpers
 
 | Method | Path | Who | Notes |
