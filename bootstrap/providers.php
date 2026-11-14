@@ -11,6 +11,7 @@ use App\Modules\Feedback\FeedbackServiceProvider;
 use App\Modules\Finance\FinanceServiceProvider;
 use App\Modules\Identity\IdentityServiceProvider;
 use App\Modules\Library\LibraryServiceProvider;
+use App\Modules\Mentoring\MentoringServiceProvider;
 use App\Modules\QuestionBank\QuestionBankServiceProvider;
 use App\Providers\AppServiceProvider;
 use App\Shared\SharedServiceProvider;
@@ -29,5 +30,6 @@ return [
     FinanceServiceProvider::class,
     LibraryServiceProvider::class,
     FeedbackServiceProvider::class,
+    MentoringServiceProvider::class,
     AIServiceProvider::class,
 ];

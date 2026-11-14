@@ -10,6 +10,7 @@ use App\Modules\AI\Services\TextAnalytics;
 use App\Modules\Assessment\Models\CourseOutcome;
 use App\Modules\Learning\Models\LearningGoal;
 use App\Modules\Learning\Models\QuizAttempt;
+use App\Modules\Mentoring\Services\RiskScorer;
 use App\Modules\Students\Models\Student;
 use App\Shared\Files\FileStorage;
 use Database\Seeders\Support\CampusSeeder;
@@ -74,6 +75,7 @@ class AiDemoSeeder extends CampusSeeder
         $this->marksCard();
         $tagged = $this->tags();
         $this->learning();
+        app(RiskScorer::class)->refresh(Student::query()->where('status', 'active')->get());
 
         $this->command?->info("AI demo data seeded: {$tagged} comments and complaints tagged.");
     }

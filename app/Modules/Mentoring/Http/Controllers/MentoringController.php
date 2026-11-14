@@ -14,11 +14,14 @@ use App\Modules\Mentoring\Models\MentorAssignment;
 use App\Modules\Mentoring\Models\MentoringMeeting;
 use App\Modules\Mentoring\Models\MentoringNote;
 use App\Modules\Mentoring\Models\StudentConcern;
+use App\Modules\Mentoring\Models\StudentRisk;
 use App\Modules\Mentoring\Services\MentoringService;
+use App\Modules\Mentoring\Services\RiskScorer;
 use App\Modules\Students\Models\Student;
 use App\Shared\Authorization\DepartmentScope;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Http\ApiResponse;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -96,23 +99,41 @@ class MentoringController extends Controller
     }
 
     /**
-     * Students with at least one at-risk reason. Filter: `filter[section]`.
+     * At-risk students, highest score first, from the latest scoring (nightly or "refresh").
+     * Filters: `filter[section]`, `filter[level]` (high|medium|low; default all three).
      */
-    public function atRisk(Request $request): JsonResponse
+    public function atRisk(Request $request, RiskScorer $scorer): JsonResponse
     {
         Gate::authorize(P::ReportsView);
-        $section = $request->input('filter.section');
-        $departments = DepartmentScope::for($this->user($request), P::ReportsView);
-        $students = Student::query()->with(['user', 'programme', 'section.batch'])->where('status', 'active')
-            ->when($departments !== null, fn ($q) => $q->inDepartments($departments))
-            ->when($section, fn ($q, $ulid) => $q->whereHas('section', fn ($s) => $s->where('ulid', $ulid)))
-            ->orderBy('section_id')->orderByRaw('roll_no is null, roll_no')->limit(400)->get();
-        $flags = $this->mentoring->flags($students);
-        $mentors = MentorAssignment::query()->current()->with('mentor.user')->whereIn('student_id', $students->pluck('id'))->get()->keyBy('student_id');
+        $students = $this->riskScope($request)->get();
 
-        return ApiResponse::list($students->filter(fn (Student $s): bool => $flags[$s->id] !== [])->values(), fn (Student $s): array => [
-            ...$this->student($s), 'reasons' => $flags[$s->id], 'mentor' => $mentors->get($s->id)?->mentor->user->name,
+        if ($students->isNotEmpty() && ! StudentRisk::query()->whereIn('student_id', $students->pluck('id'))->exists()) {
+            $scorer->refresh($students);
+        }
+
+        $levels = ($level = $request->input('filter.level')) ? [(string) $level] : ['high', 'medium', 'low'];
+        $risks = StudentRisk::query()->whereIn('student_id', $students->pluck('id'))->whereIn('level', $levels)->orderByDesc('score')->get();
+        $byId = $students->keyBy('id');
+        $mentors = MentorAssignment::query()->current()->with('mentor.user')->whereIn('student_id', $risks->pluck('student_id'))->get()->keyBy('student_id');
+
+        return ApiResponse::list($risks, fn (StudentRisk $r): array => [
+            ...$this->student($byId[$r->student_id]), 'reasons' => $r->reasons, 'risk' => $r->present(), 'mentor' => $mentors->get($r->student_id)?->mentor->user->name,
         ]);
+    }
+
+    /**
+     * Students the caller may see on the at-risk list (department scope, optional section).
+     *
+     * @return Builder<Student>
+     */
+    public function riskScope(Request $request): Builder
+    {
+        $departments = DepartmentScope::for($this->user($request), P::ReportsView);
+
+        return Student::query()->with(['user', 'programme', 'section.batch'])->where('status', 'active')
+            ->when($departments !== null, fn ($q) => $q->inDepartments($departments))
+            ->when($request->input('filter.section'), fn ($q, $ulid) => $q->whereHas('section', fn ($s) => $s->where('ulid', $ulid)))
+            ->orderBy('section_id')->orderByRaw('roll_no is null, roll_no')->limit(600);
     }
 
     /**
@@ -135,6 +156,7 @@ class MentoringController extends Controller
             'guardians' => $student->guardians->map(fn ($g): array => ['relation' => $g->relation->value, 'name' => $g->name, 'phone' => $g->phone])->values(),
             'mentor' => $mentor === null ? null : ['name' => $mentor->mentor->user->name, 'since' => $mentor->from_date->toDateString()],
             'flags' => $this->mentoring->flags(collect([$student]))[$student->id],
+            'risk' => StudentRisk::query()->where('student_id', $student->id)->first()?->present(),
             'attendance' => $term === null ? [] : array_map(fn (array $c): array => ['course' => $c['course'], 'percentage' => $c['percentage'], 'standing' => $c['standing']], $attendance->studentSummary($student, $term->id)),
             'result' => $result === null ? null : ['cycle' => $result->cycle->name, 'sgpa' => $result->sgpa === null ? null : (float) $result->sgpa, 'cgpa' => $result->cgpa === null ? null : (float) $result->cgpa, 'backlogs' => $result->backlogs],
             'fees' => $finance->totals($student),
@@ -293,8 +315,9 @@ class MentoringController extends Controller
     private function withFlags(Collection $students): callable
     {
         $flags = $this->mentoring->flags($students);
+        $risks = StudentRisk::query()->whereIn('student_id', $students->pluck('id'))->get()->keyBy('student_id');
 
-        return fn (Student $s): array => [...$this->student($s), 'reasons' => $flags[$s->id] ?? []];
+        return fn (Student $s): array => [...$this->student($s), 'reasons' => $flags[$s->id] ?? [], 'risk' => $risks->get($s->id)?->present()];
     }
 
     /**

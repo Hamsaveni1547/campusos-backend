@@ -6,7 +6,9 @@ use App\Models\User;
 use App\Modules\Identity\Enums\UserStatus;
 use Database\Factories\UserFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class MentoringTest extends TestCase
@@ -66,7 +68,24 @@ class MentoringTest extends TestCase
         $this->api('GET', 'mentees/'.$ashaId, $admin)->assertJsonCount(2, 'data.notes');
         $hod = $this->member($institution, ['hod'], ['email' => 'hod@example.edu']);
         $this->api('GET', 'mentees/'.$ashaId, $hod)->assertOk()->assertJsonCount(1, 'data.notes')->assertJsonPath('data.notes.0.visibility', 'shared');
-        $this->api('GET', 'mentoring/at-risk', $principal)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.mentor', 'Dr. Kavya');
+        $this->api('GET', 'mentoring/at-risk', $principal)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.mentor', 'Dr. Kavya')
+            ->assertJsonPath('data.0.risk.score', 5)->assertJsonPath('data.0.risk.level', 'low')->assertJsonPath('data.0.reasons.0', '1 open concern(s) raised by staff (+5)');
+        $this->api('GET', 'mentoring/at-risk?filter[level]=high', $principal)->assertOk()->assertJsonCount(0, 'data');
+        $this->api('GET', 'mentees/'.$ashaId, $kavya)->assertOk()->assertJsonPath('data.risk.level', 'low');
+        $this->api('POST', 'mentoring/at-risk/refresh', $kavya)->assertForbidden();
+        $this->api('POST', 'mentoring/at-risk/refresh', $principal)->assertOk()->assertJsonPath('data.scored', 3);
+
+        // AI: the list explained for the principal, and an action plan for the mentor. No names are sent.
+        config(['ai.provider' => 'groq', 'ai.fallback' => 'none', 'ai.providers.groq.key' => 'k']);
+        Http::fake(['https://api.groq.com/*' => Http::sequence([
+            Http::response(['choices' => [['message' => ['content' => json_encode(['summary' => 'One student has an open concern.', 'actions' => ['Hold a mentor meeting this week']])]]]]),
+            Http::response(['choices' => [['message' => ['content' => json_encode(['summary' => 'Mostly fine.', 'goals' => ['Attend all maths classes'], 'weekly' => ['Week 1: meet the maths teacher'], 'talking_points' => ['How is maths going?'], 'involve' => 'No one yet'])]]]]),
+        ])]);
+        $this->api('GET', 'mentoring/at-risk/insights', $principal)->assertOk()
+            ->assertJsonPath('data.counts.low', 1)->assertJsonPath('data.reasons.Open concerns', 1)->assertJsonPath('data.actions.0', 'Hold a mentor meeting this week');
+        $this->api('POST', 'mentees/'.$ashaId.'/action-plan', $ravi)->assertForbidden();
+        $this->api('POST', 'mentees/'.$ashaId.'/action-plan', $kavya)->assertOk()->assertJsonPath('data.goals.0', 'Attend all maths classes')->assertJsonPath('data.risk.score', 5);
+        Http::assertNotSent(fn (Request $r) => str_contains((string) json_encode($r['messages']), 'Asha'));
 
         $this->api('PATCH', 'student-concerns/'.$concern, $kavya, ['resolve' => true])->assertStatus(422);
         $this->api('PATCH', 'student-concerns/'.$concern, $kavya, ['resolve' => true, 'outcome' => 'Scored 32/40 in IA2'])->assertOk()->assertJsonPath('data.status', 'resolved');

@@ -52,6 +52,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('campusos:prune-auth-data')->dailyAt('02:00');
         $schedule->command('admissions:expire-offers')->hourly()->withoutOverlapping();
         $schedule->command('ai:analyse-text')->dailyAt('01:30')->withoutOverlapping();
+        $schedule->command('mentoring:score-risk')->dailyAt('02:30')->withoutOverlapping();
         $schedule->command('campusos:alerts announcements')->everyMinute()->withoutOverlapping();
         $schedule->command('campusos:alerts fees')->dailyAt('09:00');
         $schedule->command('campusos:alerts attendance')->weeklyOn(1, '08:00');
