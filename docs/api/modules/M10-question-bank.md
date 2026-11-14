@@ -65,3 +65,24 @@ HOD / exam cell (`qbank.requests.manage`) asks selected faculty (setters) to sub
 | GET | `questions/{id}` | question bank users of that course | One question with `course` and `can_edit` (setters' unsubmitted questions are not shown) |
 
 Saving a question checks that `unit` is one of the course's syllabus units and `co_code` one of its outcomes (when the course has them): `UNIT_INVALID` / `OUTCOME_INVALID` (422). The paper-setter view (`paper-requests/{id}/mine`) also returns `units` and `outcomes`.
+
+## Paper patterns (v2)
+
+A pattern is a tree stored on `paper_blueprints.structure`: sections → numbered questions (any marks) → parts a/b/c, with choice rules. Old flat blueprints open converted; every saved pattern also writes the flat `sections`, so existing papers and generation keep working.
+
+```
+{exam_kind: ia_test|assignment_test|semester_end|supplementary, max_marks, columns: [marks, bloom, co], notes: [],
+ section_rule: {type: all} | {type: any, count},            // "answer any K sections completely"
+ sections: [{title, note?, rule: {type: all} | {type: any, count} | {type: either_or},
+   slots: [{marks, group?, optional?, constraints: {units[], cos[], bloom[], difficulty, type},
+     parts: [{marks, constraints}]}]}]}
+```
+
+Questions are numbered across the paper and parts lettered automatically. Checks: answerable marks (after choices) = max marks; parts add up; either/or partners exist and carry equal marks; "any N" questions carry equal marks; sections of a section choice carry equal marks. Instructions are written from the rules (e.g. "Answer any FIVE full questions, choosing ONE full question from each module.") plus `notes`.
+
+| Method | Path | Who | Notes |
+|---|---|---|---|
+| GET | `qbank/pattern-templates` | `qbank.papers.set` or `qbank.requests.manage` | `vtu_see_100`, `ia_50`, `autonomous_see_100`, `two_section_choice_30`, each with `summary` |
+| POST | `paper-patterns/check` | same | `structure` → normalised `structure`, `issues[]{path, message}`, `answerable_marks`, `printed_marks`, `questions`, `places`, `instructions[]` (nothing saved) |
+| POST | `courses/{course}/paper-patterns` | same, own courses | `name`, `duration_minutes?`, `avoid_recent_papers?`, `structure` or `template`. Invalid → 422 `PATTERN_INVALID` with `context.issues` |
+| GET / PUT | `paper-patterns/{id}` | view: question bank users; edit: as above | PUT refused (409 `PATTERN_IN_USE`) once approved or sealed papers use it |

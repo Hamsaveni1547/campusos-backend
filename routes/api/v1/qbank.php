@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\QuestionBank\Http\Controllers\PaperSettingController;
+use App\Modules\QuestionBank\Http\Controllers\PatternController;
 use App\Modules\QuestionBank\Http\Controllers\QuestionBankController;
 use Illuminate\Support\Facades\Route;
 
@@ -23,6 +24,13 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::patch('paper-blueprints/{blueprint}', [QuestionBankController::class, 'updateBlueprint'])->name('paper-blueprints.update');
     Route::delete('paper-blueprints/{blueprint}', [QuestionBankController::class, 'destroyBlueprint'])->name('paper-blueprints.destroy');
     Route::get('courses/{course}/upcoming-exams', [QuestionBankController::class, 'exams'])->name('qbank.upcoming-exams');
+    // Paper patterns (sections, mixed marks, parts, choice rules)
+    Route::get('qbank/pattern-templates', [PatternController::class, 'templates'])->name('paper-patterns.templates');
+    Route::post('paper-patterns/check', [PatternController::class, 'check'])->name('paper-patterns.check');
+    Route::post('courses/{course}/paper-patterns', [PatternController::class, 'store'])->name('paper-patterns.store');
+    Route::get('paper-patterns/{blueprint}', [PatternController::class, 'show'])->name('paper-patterns.show');
+    Route::put('paper-patterns/{blueprint}', [PatternController::class, 'update'])->name('paper-patterns.update');
+
     Route::post('paper-blueprints/{blueprint}/generate', [QuestionBankController::class, 'generate'])->name('paper-blueprints.generate');
 
     // Papers
