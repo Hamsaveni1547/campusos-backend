@@ -155,7 +155,7 @@ class LeaveController extends Controller
     {
         $validated = $request->validate([
             'leave_type_id' => ['required', 'string', 'size:26'],
-            'from_date' => ['required', 'date'],
+            'from_date' => ['required', 'date', 'after_or_equal:today'],
             'to_date' => ['required', 'date'],
             'half_day' => ['sometimes', 'boolean'],
             'reason' => ['required', 'string', 'max:1000'],

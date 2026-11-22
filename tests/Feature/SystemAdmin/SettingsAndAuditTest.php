@@ -95,7 +95,7 @@ class SettingsAndAuditTest extends TestCase
         $this->getJson('/api/v1/does-not-exist')->assertNotFound()->assertJsonPath('code', 'NOT_FOUND');
 
         $admin = $this->member($this->institution(), ['institution_admin']);
-        $this->api('GET', 'admin/health', $admin)->assertOk()->assertJsonPath('data.checks.database.status', 'ok');
+        $this->api('GET', 'admin/health', $admin)->assertOk()->assertJsonPath('data.checks.database.status', 'ok')->assertJsonPath('data.checks.queue.status', 'ok')->assertJsonStructure(['data' => ['checks' => ['uploads' => ['status', 'message']]]]);
         $this->api('GET', 'platform/monitoring/failed-jobs', $admin)->assertForbidden();
     }
 }

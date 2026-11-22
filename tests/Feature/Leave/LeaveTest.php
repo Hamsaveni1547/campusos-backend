@@ -39,6 +39,7 @@ class LeaveTest extends TestCase
         $this->api('POST', 'me/leave-applications', $user, ['leave_type_id' => $casual, 'from_date' => '2026-11-12', 'to_date' => '2026-11-12', 'reason' => 'x'])->assertStatus(409)->assertJsonPath('code', 'LEAVE_OVERLAP');
         $this->api('POST', 'me/leave-applications', $user, ['leave_type_id' => $casual, 'from_date' => '2026-11-16', 'to_date' => '2026-11-28', 'reason' => 'x'])->assertStatus(422)->assertJsonPath('code', 'INSUFFICIENT_BALANCE');
         $this->api('POST', 'me/leave-applications', $user, ['leave_type_id' => $unpaid, 'from_date' => '2026-11-03', 'to_date' => '2026-11-03', 'half_day' => true, 'reason' => 'x'])->assertStatus(422)->assertJsonPath('code', 'HALF_DAY_INVALID');
+        $this->api('POST', 'me/leave-applications', $user, ['leave_type_id' => $casual, 'from_date' => '2026-10-30', 'to_date' => '2026-10-30', 'reason' => 'Missed day'])->assertStatus(422)->assertJsonValidationErrors('from_date');
         $this->api('POST', 'me/leave-applications', $user, ['leave_type_id' => $casual, 'from_date' => '2026-11-08', 'to_date' => '2026-11-08', 'reason' => 'x'])->assertStatus(422)->assertJsonPath('code', 'NO_WORKING_DAYS');
 
         $this->api('GET', 'me/leave', $user)->assertOk()->assertJsonPath('data.balances.0.pending', 5)->assertJsonPath('data.balances.0.available', 7);

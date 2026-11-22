@@ -37,7 +37,8 @@ class HealthChecker
                 $disk->put($path, 'ok');
                 $disk->delete($path);
             }),
-            'queue' => $this->check(fn () => Queue::size()),
+            'queue' => $this->queueCheck(),
+            'uploads' => $this->uploadCheck(),
             'scheduler' => $this->schedulerCheck(),
         ];
 
@@ -63,6 +64,47 @@ class HealthChecker
 
             return ['status' => 'fail', 'message' => class_basename($exception).': '.Str::limit($exception->getMessage(), 200), 'latency_ms' => null];
         }
+    }
+
+    /**
+     * Jobs waiting with nothing working them (emails, import checks) are the usual silent failure in a demo.
+     *
+     * @return array{status: string, message: string|null, latency_ms: float|null}
+     */
+    private function queueCheck(): array
+    {
+        $result = $this->check(fn () => Queue::size());
+
+        if ($result['status'] !== 'ok' || config('queue.default') !== 'database') {
+            return $result;
+        }
+
+        $waiting = DB::table((string) config('queue.connections.database.table', 'jobs'))->count();
+        $oldest = DB::table((string) config('queue.connections.database.table', 'jobs'))->min('available_at');
+        $minutes = $oldest === null ? 0 : (int) floor((time() - (int) $oldest) / 60);
+
+        return $waiting > 0 && $minutes >= 5
+            ? ['status' => 'warn', 'message' => "{$waiting} job(s) waiting, the oldest for {$minutes} minutes. Is `php artisan queue:work` running? Emails and import checks wait for it.", 'latency_ms' => $result['latency_ms']]
+            : [...$result, 'message' => "{$waiting} job(s) waiting."];
+    }
+
+    /**
+     * The largest upload PHP accepts. Below 10 MB, documents and scanned certificates often fail.
+     *
+     * @return array{status: string, message: string|null, latency_ms: float|null}
+     */
+    private function uploadCheck(): array
+    {
+        $upload = (string) ini_get('upload_max_filesize');
+        $post = (string) ini_get('post_max_size');
+        $bytes = fn (string $v): int => (int) $v * match (strtolower(substr(trim($v), -1))) {
+            'g' => 1024 ** 3, 'm' => 1024 ** 2, 'k' => 1024, default => 1
+        };
+        $limit = min($bytes($upload), $bytes($post));
+
+        return $limit < 10 * 1024 ** 2
+            ? ['status' => 'warn', 'message' => "Uploads are limited to {$upload} (upload_max_filesize) / {$post} (post_max_size). Raise both to at least 20M in php.ini for the API and the web app.", 'latency_ms' => null]
+            : ['status' => 'ok', 'message' => "Uploads up to {$upload}.", 'latency_ms' => null];
     }
 
     /**
