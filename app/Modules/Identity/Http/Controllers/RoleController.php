@@ -35,7 +35,9 @@ class RoleController extends Controller
 
         $roles = Role::query()
             ->availableTo($institutionId)
-            ->with('permissions')
+            // Where this college changed a built-in role, list its version instead of the shared one.
+            ->whereNotIn('id', Role::query()->where('institution_id', $institutionId)->whereNotNull('customised_from_id')->select('customised_from_id'))
+            ->with(['permissions', 'customisedFrom.permissions'])
             ->withCount(['assignments' => fn ($query) => $query->effective()])
             ->when($request->filled('filter.is_system'), fn ($query) => $query->where('is_system', $request->boolean('filter.is_system')))
             ->orderByDesc('is_system')
@@ -49,7 +51,7 @@ class RoleController extends Controller
     {
         Gate::authorize(IdentityPermissions::RolesView);
 
-        return new RoleResource($role->load('permissions')->loadCount(['assignments' => fn ($query) => $query->effective()]));
+        return new RoleResource($role->load(['permissions', 'customisedFrom.permissions'])->loadCount(['assignments' => fn ($query) => $query->effective()]));
     }
 
     /**
@@ -90,7 +92,17 @@ class RoleController extends Controller
             'permissions.*' => ['string', Rule::exists('permissions', 'name')],
         ]);
 
-        return new RoleResource($this->roles->update($role, $validated, $validated['permissions'] ?? null, $request->user()));
+        return new RoleResource($this->roles->update($role, $validated, $validated['permissions'] ?? null, $request->user())->load('customisedFrom.permissions'));
+    }
+
+    /**
+     * Undo this college's changes to a built-in role.
+     */
+    public function reset(Request $request, Role $role): RoleResource
+    {
+        Gate::authorize(IdentityPermissions::RolesManage);
+
+        return new RoleResource($this->roles->reset($role, $request->user()));
     }
 
     /**

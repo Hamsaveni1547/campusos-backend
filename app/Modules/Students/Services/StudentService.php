@@ -349,7 +349,7 @@ class StudentService
 
     private function studentRole(): Role
     {
-        return Role::query()->whereNull('institution_id')->where('name', SystemRole::Student->value)->firstOrFail();
+        return Role::builtIn(SystemRole::Student->value, $this->currentInstitution->require()->id);
     }
 
     private function giveStudentRole(User $user, ?User $actor): void

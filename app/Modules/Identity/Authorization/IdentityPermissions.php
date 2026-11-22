@@ -46,7 +46,7 @@ class IdentityPermissions implements PermissionProvider
             self::UsersResetPassword => ['description' => 'Reset passwords and MFA of other users', 'sensitive' => true],
             self::UsersUnlock => ['description' => 'Unlock locked user accounts'],
             self::RolesView => ['description' => 'View roles and their permissions'],
-            self::RolesManage => ['description' => 'Create, edit and delete custom roles', 'sensitive' => true],
+            self::RolesManage => ['description' => 'Create, edit and delete custom roles, and change built-in roles for this college', 'sensitive' => true],
             self::RoleAssignmentsView => ['description' => 'View who holds which role'],
             self::RoleAssignmentsManage => ['description' => 'Assign and revoke roles', 'sensitive' => true],
             self::SecurityEventsView => ['description' => 'View login history and security events', 'sensitive' => true],

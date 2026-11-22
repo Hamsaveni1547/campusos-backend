@@ -48,6 +48,12 @@ class SyncSystemPermissions
 
                 $defaults = $this->registry->expand($systemRole->permissionPatterns());
 
+                // Colleges that changed this built-in role keep their changes and only receive what is new in this release.
+                if ($role->exists && $new !== []) {
+                    Role::query()->where('customised_from_id', $role->id)->get()
+                        ->each(fn (Role $copy) => $copy->givePermissionTo(array_values(array_intersect($defaults, $new))));
+                }
+
                 // A role the platform admin edited keeps its name, description and grants;
                 // it only receives permissions that are new in this release (by its defaults).
                 if ($role->exists && $role->is_customised) {

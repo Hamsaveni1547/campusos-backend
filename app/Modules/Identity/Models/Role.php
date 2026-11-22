@@ -5,6 +5,7 @@ namespace App\Modules\Identity\Models;
 use App\Modules\Identity\Authorization\SystemRole;
 use App\Shared\Concerns\HasPublicId;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Spatie\Activitylog\Models\Concerns\LogsActivity;
 use Spatie\Activitylog\Support\LogOptions;
@@ -24,6 +25,8 @@ use Spatie\Permission\Models\Role as SpatieRole;
  * @property bool $is_active
  * @property bool $is_department_scoped
  * @property bool $is_customised edited by the platform admin; the permission sync keeps its grants
+ * @property int|null $customised_from_id a college's copy of this built-in role (same name, the college's own permissions)
+ * @property-read Role|null $customisedFrom
  */
 class Role extends SpatieRole
 {
@@ -48,6 +51,27 @@ class Role extends SpatieRole
             ->logOnly(['name', 'display_name', 'description', 'is_active', 'is_department_scoped'])
             ->logOnlyDirty()
             ->dontLogEmptyChanges();
+    }
+
+    /**
+     * The built-in role a college copy was made from.
+     *
+     * @return BelongsTo<Role, $this>
+     */
+    public function customisedFrom(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'customised_from_id');
+    }
+
+    /**
+     * The role to give for a built-in role name in an institution: the college's own copy when it changed the
+     * built-in role, otherwise the shared built-in role.
+     */
+    public static function builtIn(string $name, int $institutionId): self
+    {
+        return self::query()->where('name', $name)
+            ->where(fn (Builder $q) => $q->whereNull('institution_id')->orWhere(fn (Builder $q) => $q->where('institution_id', $institutionId)->whereNotNull('customised_from_id')))
+            ->orderByRaw('institution_id is null')->firstOrFail();
     }
 
     /**

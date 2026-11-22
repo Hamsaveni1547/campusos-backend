@@ -135,7 +135,7 @@ class UserImporter implements Importer
         $key = $institutionId.'|'.$name;
 
         if (! array_key_exists($key, $this->roleCache)) {
-            $this->roleCache[$key] = Role::query()->availableTo($institutionId)->where('name', $name)->where('is_active', true)->first();
+            $this->roleCache[$key] = Role::query()->availableTo($institutionId)->where('name', $name)->where('is_active', true)->orderByRaw('institution_id is null')->first();
         }
 
         return $this->roleCache[$key];

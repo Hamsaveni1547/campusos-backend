@@ -84,6 +84,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::get('roles/{role}', [RoleController::class, 'show'])->name('roles.show');
     Route::patch('roles/{role}', [RoleController::class, 'update'])->name('roles.update');
     Route::delete('roles/{role}', [RoleController::class, 'destroy'])->name('roles.destroy');
+    Route::post('roles/{role}/reset', [RoleController::class, 'reset'])->name('roles.reset');
     Route::get('permissions', [RoleController::class, 'permissions'])->name('permissions.index');
 
     Route::get('role-assignments', [RoleAssignmentController::class, 'index'])->name('role-assignments.index');

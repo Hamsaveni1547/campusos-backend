@@ -126,6 +126,9 @@ enum SystemRole: string
                 'qbank.*',
             ],
             self::InstitutionHead => [
+                // The Principal can change what each role may do (only with permissions they hold themselves).
+                'identity.roles.view',
+                'identity.roles.manage',
                 'learning.insights.view',
                 'ai.assistant.use',
                 'ai.usage.view',

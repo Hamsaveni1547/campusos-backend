@@ -56,10 +56,7 @@ class EmployeeService
         }
 
         return DB::transaction(function () use ($account, $data, $actor, $sendInvite, $institution, $code, $existing): Employee {
-            $baseRole = Role::query()
-                ->whereNull('institution_id')
-                ->where('name', $data['staff_type'] === StaffType::Teaching->value ? SystemRole::Faculty->value : SystemRole::Staff->value)
-                ->firstOrFail();
+            $baseRole = Role::builtIn($data['staff_type'] === StaffType::Teaching->value ? SystemRole::Faculty->value : SystemRole::Staff->value, $institution->id);
 
             $hasRole = $existing !== null && $existing->roleAssignments()->effective()->where('role_id', $baseRole->id)->exists();
 

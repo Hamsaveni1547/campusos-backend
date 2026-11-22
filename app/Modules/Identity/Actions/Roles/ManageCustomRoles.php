@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
- * Institution-defined roles. System roles are maintained in code and cannot be edited here.
+ * Institution-defined roles, and a college's own version of a built-in role: the first change to a built-in role
+ * makes a college copy with the same name (holders in this college move to it); "reset" goes back to the built-in one.
  */
 class ManageCustomRoles
 {
@@ -72,6 +73,12 @@ class ManageCustomRoles
      */
     public function update(Role $role, array $data, ?array $permissions, User $actor): Role
     {
+        if ($role->is_system || $role->customised_from_id !== null) {
+            // Built-in roles keep their name, scope and status; a college changes only what the role may do.
+            $data = array_intersect_key($data, array_flip(['description']));
+            $role = $role->is_system ? $this->collegeCopy($role, $actor, $permissions !== null) : $role;
+        }
+
         $this->assertCustom($role);
 
         if ($permissions !== null) {
@@ -112,6 +119,10 @@ class ManageCustomRoles
     {
         $this->assertCustom($role);
 
+        if ($role->customised_from_id !== null) {
+            throw new BusinessRuleException('Use "Reset to default" to go back to the built-in role.', 'ROLE_IS_BUILT_IN', 409);
+        }
+
         $inUse = RoleAssignment::query()->effective()->where('role_id', $role->id)->exists();
 
         if ($inUse) {
@@ -119,6 +130,69 @@ class ManageCustomRoles
         }
 
         $role->delete();
+    }
+
+    /**
+     * Undo a college's changes to a built-in role: its holders move back to the built-in role and the copy goes.
+     */
+    public function reset(Role $copy, User $actor): Role
+    {
+        $this->assertCustom($copy);
+
+        if ($copy->customised_from_id === null) {
+            throw new BusinessRuleException('Only a changed built-in role can be reset.', 'ROLE_NOT_CUSTOMISED', 422);
+        }
+
+        /** @var Role $builtIn */
+        $builtIn = $copy->customisedFrom;
+        $current = $copy->permissions->pluck('name')->all();
+        $default = $builtIn->permissions->pluck('name')->all();
+        $this->privilegeGuard->assertHoldsAll($actor, array_values(array_diff($default, $current)));
+        $this->privilegeGuard->assertHoldsAll($actor, array_values(array_diff($current, $default)), 'You cannot remove permissions you do not have.');
+
+        DB::transaction(function () use ($copy, $builtIn, $actor): void {
+            RoleAssignment::query()->withoutGlobalScopes()->where('role_id', $copy->id)->update(['role_id' => $builtIn->id]);
+            $this->securityLogger->log(SecurityEventType::RolePermissionsChanged, null, ['role' => $builtIn->name, 'reset_to_default' => true, 'by' => $actor->ulid]);
+            $copy->delete();
+        });
+        $this->synchronizer->syncRoleHolders($builtIn);
+
+        return $builtIn->load('permissions');
+    }
+
+    /**
+     * This college's copy of a built-in role, made on its first change: same name and permissions, and the college's
+     * holders of the built-in role move to it.
+     */
+    private function collegeCopy(Role $builtIn, User $actor, bool $changingPermissions): Role
+    {
+        $institution = $this->currentInstitution->require();
+
+        if (in_array($builtIn->name, [SystemRole::InstitutionAdmin->value, SystemRole::Applicant->value], true) && $changingPermissions) {
+            throw new BusinessRuleException('The administrator and applicant roles cannot be changed, so nobody is locked out.', 'SYSTEM_ROLE_READ_ONLY', 403);
+        }
+
+        $existing = Role::query()->where('institution_id', $institution->id)->where('customised_from_id', $builtIn->id)->first();
+
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        $copy = DB::transaction(function () use ($builtIn, $institution): Role {
+            /** @var Role $copy */
+            $copy = Role::query()->create([
+                'institution_id' => $institution->id, 'customised_from_id' => $builtIn->id, 'name' => $builtIn->name, 'guard_name' => 'web',
+                'display_name' => $builtIn->display_name, 'description' => $builtIn->description,
+                'is_system' => false, 'is_active' => true, 'is_department_scoped' => $builtIn->is_department_scoped,
+            ]);
+            $copy->syncPermissions($builtIn->permissions->pluck('name')->all());
+            RoleAssignment::query()->withoutGlobalScopes()->where('institution_id', $institution->id)->where('role_id', $builtIn->id)->update(['role_id' => $copy->id]);
+
+            return $copy;
+        });
+        $this->synchronizer->syncRoleHolders($copy);
+
+        return $copy->load('permissions');
     }
 
     private function assertCustom(Role $role): void

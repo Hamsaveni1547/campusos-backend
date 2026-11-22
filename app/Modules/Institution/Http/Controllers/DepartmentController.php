@@ -104,7 +104,7 @@ class DepartmentController extends Controller
 
         /** @var User $actor */
         $actor = $request->user();
-        $role = Role::query()->whereNull('institution_id')->where('name', SystemRole::Hod->value)->firstOrFail();
+        $role = Role::builtIn(SystemRole::Hod->value, $department->institution_id);
 
         DB::transaction(function () use ($department, $employee, $actor, $role, $assignRole, $revoke): void {
             $current = $department->currentHodAssignment();

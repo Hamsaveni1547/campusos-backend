@@ -2,10 +2,12 @@
 
 namespace Tests\Feature\Identity;
 
+use App\Models\User;
 use App\Modules\Identity\Models\Role;
 use App\Modules\Identity\Models\RoleAssignment;
 use App\Modules\Institution\Models\Department;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
 
@@ -34,7 +36,7 @@ class RoleManagementTest extends TestCase
 
         $modules = collect($this->api('GET', 'permissions', $admin)->assertOk()->json('data'))->pluck('module');
 
-        $this->assertEqualsCanonicalizing(['academics', 'admin', 'admissions', 'assessment', 'attendance', 'exams', 'finance', 'payroll', 'leave', 'library', 'assets', 'feedback', 'mentoring', 'qbank', 'communication', 'hr', 'identity', 'institution', 'students', 'timetable'], $modules->all());
+        $this->assertEqualsCanonicalizing(['academics', 'admin', 'admissions', 'ai', 'learning', 'assessment', 'attendance', 'exams', 'finance', 'payroll', 'leave', 'library', 'assets', 'feedback', 'mentoring', 'qbank', 'communication', 'hr', 'identity', 'institution', 'students', 'timetable'], $modules->all());
     }
 
     public function test_create_update_and_delete_custom_role(): void
@@ -62,13 +64,44 @@ class RoleManagementTest extends TestCase
         $this->api('DELETE', 'roles/'.$role['id'], $admin)->assertOk();
     }
 
-    public function test_built_in_roles_are_read_only(): void
+    public function test_a_college_changes_a_built_in_role_for_itself_and_can_reset_it(): void
     {
-        $admin = $this->member($this->institution(), ['institution_admin']);
-        $faculty = Role::query()->where('name', 'faculty')->firstOrFail();
+        $institution = $this->institution();
+        $other = $this->institution(['code' => 'BMS']);
+        $admin = $this->member($institution, ['institution_admin']);
+        $teacher = $this->member($institution, ['faculty'], ['email' => 't1@example.edu']);
+        $elsewhere = $this->member($other, ['faculty'], ['email' => 't2@example.edu']);
+        $faculty = Role::query()->whereNull('institution_id')->where('name', 'faculty')->firstOrFail();
+        $defaults = $faculty->permissions->pluck('name')->sort()->values()->all();
+        $dropped = 'timetable.view';
+        $roleOf = fn (User $user, int $institutionId) => DB::table('model_has_roles')->where('model_id', $user->id)->where('institution_id', $institutionId)->value('role_id');
 
-        $this->api('PATCH', 'roles/'.$faculty->ulid, $admin, ['display_name' => 'Teacher'])->assertForbidden()->assertJsonPath('code', 'SYSTEM_ROLE_READ_ONLY');
-        $this->api('DELETE', 'roles/'.$faculty->ulid, $admin)->assertForbidden();
+        // Revoke one permission: this college gets its own Faculty role; the name, scope and status stay built-in.
+        $changed = $this->api('PATCH', 'roles/'.$faculty->ulid, $admin, ['display_name' => 'Teacher', 'permissions' => array_values(array_diff($defaults, [$dropped]))])->assertSuccessful()
+            ->assertJsonPath('data.name', 'faculty')->assertJsonPath('data.display_name', $faculty->display_name)->assertJsonPath('data.is_customised', true)
+            ->assertJsonPath('data.changes', ['added' => [], 'removed' => [$dropped]])->json('data');
+        $this->assertNotSame($faculty->ulid, $changed['id']);
+        $copy = Role::query()->where('ulid', $changed['id'])->firstOrFail();
+        $this->assertSame($copy->id, $roleOf($teacher, $institution->id), 'holders in this college move to its version');
+        $this->assertSame($faculty->id, $roleOf($elsewhere, $other->id), 'other colleges keep the built-in role');
+        $this->assertTrue($faculty->fresh()->hasPermissionTo($dropped), 'the shared built-in role is untouched');
+
+        // Listed once, as changed; new staff get this college's version.
+        $listed = collect($this->api('GET', 'roles', $admin)->json('data'))->where('name', 'faculty');
+        $this->assertCount(1, $listed);
+        $this->assertTrue($listed->first()['is_customised']);
+        $this->assertSame($copy->id, Role::builtIn('faculty', $institution->id)->id);
+
+        // Grant it back through the college's version, then reset to the built-in role.
+        $this->api('PATCH', 'roles/'.$copy->ulid, $admin, ['permissions' => $defaults])->assertOk()->assertJsonPath('data.changes', ['added' => [], 'removed' => []]);
+        $this->api('DELETE', 'roles/'.$copy->ulid, $admin)->assertStatus(409)->assertJsonPath('code', 'ROLE_IS_BUILT_IN');
+        $this->api('POST', 'roles/'.$copy->ulid.'/reset', $admin)->assertOk()->assertJsonPath('data.id', $faculty->ulid)->assertJsonPath('data.is_customised', false);
+        $this->assertSame($faculty->id, $roleOf($teacher, $institution->id));
+        $this->assertNull(Role::query()->find($copy->id));
+
+        // Nobody can lock the college out by changing the administrator role.
+        $adminRole = Role::query()->whereNull('institution_id')->where('name', 'institution_admin')->firstOrFail();
+        $this->api('PATCH', 'roles/'.$adminRole->ulid, $admin, ['permissions' => []])->assertForbidden()->assertJsonPath('code', 'SYSTEM_ROLE_READ_ONLY');
     }
 
     public function test_cannot_create_role_with_permissions_you_lack(): void
