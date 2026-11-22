@@ -29,9 +29,14 @@ final class PaperLayout
             $rows = [];
             $previousGroup = null;
             $previousSlot = null;
+            $previousSet = null;
+            $sets = $section['rule']['type'] === 'either_set';
 
             foreach ($section['slots'] as $slot) {
                 $or = $slot['group'] !== null && $slot['group'] === $previousGroup && $previousSlot !== null;
+                // "Answer one complete set": a SET heading where a set starts, and OR between the two sets.
+                $setStart = $sets && $slot['set'] !== null && $slot['set'] !== $previousSet ? 'SET '.$slot['set'] : null;
+                $or = $sets ? ($setStart !== null && $previousSet !== null) : $or;
                 $parts = $slot['parts'] === [] ? [['label' => null, 'marks' => $slot['marks']]] : $slot['parts'];
 
                 foreach ($parts as $i => $part) {
@@ -41,6 +46,7 @@ final class PaperLayout
                         'number' => $i === 0 ? (string) $slot['number'] : '',
                         'part' => $part['label'],
                         'or_before' => $or && $i === 0,
+                        'set_before' => $i === 0 ? $setStart : null,
                         'text' => $q['text'] ?? null,
                         'options' => $q['options'] ?? null,
                         'answer' => $answers ? ($q['answer'] ?? null) : null,
@@ -50,7 +56,7 @@ final class PaperLayout
                     ];
                 }
 
-                [$previousGroup, $previousSlot] = [$slot['group'], $slot['number']];
+                [$previousGroup, $previousSlot, $previousSet] = [$slot['group'], $slot['number'], $slot['set'] ?? $previousSet];
             }
 
             $out[] = ['title' => $section['title'], 'rule' => self::rule($section), 'note' => $section['note'] ?? null, 'marks' => $pattern->sectionMarks($s), 'rows' => $rows];
@@ -104,6 +110,7 @@ final class PaperLayout
         return match ($section['rule']['type']) {
             'any' => 'Answer any '.(self::WORDS[$section['rule']['count']] ?? $section['rule']['count']).' questions',
             'either_or' => collect($section['slots'])->whereNull('group')->isEmpty() ? 'Answer one full question from each pair' : 'Answer one question from each OR pair and all others',
+            'either_set' => 'Answer either SET 1 or SET 2 completely',
             default => 'Answer all questions',
         };
     }

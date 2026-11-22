@@ -2,6 +2,7 @@
 
 namespace Tests\Unit\QuestionBank;
 
+use App\Modules\QuestionBank\Support\PaperLayout;
 use App\Modules\QuestionBank\Support\PaperPattern;
 use App\Modules\QuestionBank\Support\PatternTemplates;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -81,5 +82,31 @@ class PaperPatternTest extends TestCase
 
         $legacy = PaperPattern::fromArray(PatternTemplates::all()['ia_50']['structure'])->legacySections();
         $this->assertSame([['Part A · 2 marks', 5], ['Part B · 10 marks', 6]], array_map(fn ($s) => [$s['name'], $s['count']], $legacy));
+    }
+
+    public function test_answer_one_complete_set_needs_equal_sets_and_prints_set_1_or_set_2(): void
+    {
+        $slot = fn (int $set, int $marks) => ['set' => $set, 'marks' => $marks, 'constraints' => ['type' => 'long']];
+        $pattern = PaperPattern::fromArray(['max_marks' => 10, 'columns' => ['marks'], 'sections' => [[
+            'title' => 'Section 1', 'rule' => ['type' => 'either_set'],
+            'slots' => [$slot(1, 6), $slot(1, 4), $slot(2, 5), $slot(2, 5)],
+        ]]]);
+
+        $this->assertSame([], $pattern->issues());
+        $this->assertSame(10.0, $pattern->sectionMarks(0), 'students answer one set');
+        $this->assertSame('Section 1: answer either SET 1 or SET 2 completely (not questions from both).', $pattern->instructions()[0]);
+
+        // Set 1's n-th question is paired with Set 2's n-th, so the composer keeps them equivalent.
+        $this->assertSame(['0:set-q1', '0:set-q2', '0:set-q1', '0:set-q2'], array_column($pattern->leaves(), 'group'));
+
+        $rows = PaperLayout::make($pattern, [], [], false)['sections'][0]['rows'];
+        $this->assertSame(['SET 1', null, 'SET 2', null], array_column($rows, 'set_before'));
+        $this->assertSame([false, false, true, false], array_column($rows, 'or_before'));
+
+        $uneven = PaperPattern::fromArray(['max_marks' => 10, 'sections' => [['title' => 'Section 1', 'rule' => ['type' => 'either_set'], 'slots' => [$slot(1, 6), $slot(2, 5), ['marks' => 5]]]]]);
+        $this->assertSame([
+            '"Section 1": put every question in Set 1 or Set 2 (Q3).',
+            '"Section 1": Set 1 carries 6 marks and Set 2 carries 5; both sets must carry equal marks.',
+        ], array_column(array_filter($uneven->issues(), fn ($i) => $i['path'] === 'sections.0.rule'), 'message'));
     }
 }

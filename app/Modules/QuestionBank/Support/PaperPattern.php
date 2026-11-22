@@ -56,6 +56,7 @@ final class PaperPattern
                     'declared_marks' => isset($slot['marks']) ? (float) $slot['marks'] : null,
                     'group' => filled($slot['group'] ?? null) ? (string) $slot['group'] : null,
                     'optional' => (bool) ($slot['optional'] ?? false),
+                    'set' => in_array((int) ($slot['set'] ?? 0), [1, 2], true) ? (int) $slot['set'] : null,
                     'constraints' => self::constraints((array) ($slot['constraints'] ?? [])),
                     'parts' => $parts,
                 ];
@@ -134,6 +135,8 @@ final class PaperPattern
             'any' => (float) $slots->sortByDesc('marks')->take($section['rule']['count'] ?? 0)->sum('marks'),
             'either_or' => (float) $slots->whereNull('group')->where('optional', false)->sum('marks')
                 + (float) $slots->whereNotNull('group')->groupBy('group')->sum(fn ($group) => $group->max('marks')),
+            // Students answer one complete set; both sets carry the same marks.
+            'either_set' => (float) max($slots->where('set', 1)->sum('marks'), $slots->where('set', 2)->sum('marks')),
             default => (float) $slots->where('optional', false)->sum('marks'),
         };
     }
@@ -218,6 +221,21 @@ final class PaperPattern
                 }
             }
 
+            if ($section['rule']['type'] === 'either_set') {
+                $one = $slots->where('set', 1);
+                $two = $slots->where('set', 2);
+
+                if ($slots->whereNull('set')->isNotEmpty()) {
+                    $add("{$path}.rule", "\"{$section['title']}\": put every question in Set 1 or Set 2 (Q".$slots->whereNull('set')->pluck('number')->implode(', Q').').');
+                }
+
+                if ($one->isEmpty() || $two->isEmpty()) {
+                    $add("{$path}.rule", "\"{$section['title']}\": add questions to both Set 1 and Set 2.");
+                } elseif (abs($one->sum('marks') - $two->sum('marks')) > 0.001) {
+                    $add("{$path}.rule", "\"{$section['title']}\": Set 1 carries {$this->fmt($one->sum('marks'))} marks and Set 2 carries {$this->fmt($two->sum('marks'))}; both sets must carry equal marks.");
+                }
+            }
+
             if ($section['rule']['type'] === 'either_or') {
                 $groups = $slots->whereNotNull('group')->groupBy('group');
 
@@ -266,8 +284,14 @@ final class PaperPattern
         $leaves = [];
 
         foreach ($this->data['sections'] as $s => $section) {
+            $position = [1 => 0, 2 => 0];
+
             foreach ($section['slots'] as $slot) {
                 $group = $slot['group'] === null ? null : $s.':'.$slot['group'];
+
+                if ($section['rule']['type'] === 'either_set' && $slot['set'] !== null) {
+                    $group = $s.':set-q'.(++$position[$slot['set']]);
+                }
 
                 if ($slot['parts'] === []) {
                     $leaves[] = ['key' => (string) $slot['number'], 'section' => $s, 'slot' => $slot['number'], 'part' => null, 'marks' => $slot['marks'], 'group' => $group, 'constraints' => $slot['constraints']];
@@ -312,6 +336,7 @@ final class PaperPattern
                 $rule = match ($section['rule']['type']) {
                     'any' => 'answer any '.$word($section['rule']['count']).' questions',
                     'either_or' => 'answer one question from each OR pair'.(collect($section['slots'])->whereNull('group')->isNotEmpty() ? ' and all other questions' : ''),
+                    'either_set' => 'answer either SET 1 or SET 2 completely (not questions from both)',
                     default => 'answer all questions',
                 };
                 $lines[] = $section['title'].': '.$rule.'.';
@@ -395,7 +420,7 @@ final class PaperPattern
      */
     private static function rule(array $rule): array
     {
-        $type = in_array($rule['type'] ?? null, ['all', 'any', 'either_or'], true) ? $rule['type'] : 'all';
+        $type = in_array($rule['type'] ?? null, ['all', 'any', 'either_or', 'either_set'], true) ? $rule['type'] : 'all';
 
         return $type === 'any' ? ['type' => 'any', 'count' => (int) ($rule['count'] ?? 1)] : ['type' => $type];
     }

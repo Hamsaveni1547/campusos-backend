@@ -105,6 +105,9 @@
                     @if ($row['or_before'])
                         <tr class="or"><td colspan="{{ $span + 1 }}">OR</td></tr>
                     @endif
+                    @if ($row['set_before'] ?? null)
+                        <tr class="sec"><td colspan="{{ $span + 1 }}" style="text-align: left; text-decoration: underline;">{{ $row['set_before'] }}</td></tr>
+                    @endif
                     <tr class="row">
                         <td class="n">{{ $row['number'] }}</td>
                         <td class="p">{{ $row['part'] ? $row['part'].')' : '' }}</td>
