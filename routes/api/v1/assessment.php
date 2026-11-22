@@ -2,6 +2,7 @@
 
 use App\Modules\Assessment\Http\Controllers\AssessmentController;
 use App\Modules\Assessment\Http\Controllers\AssignmentController;
+use App\Modules\Assessment\Http\Controllers\OutcomeMappingController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->group(function (): void {
@@ -12,6 +13,13 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::post('courses/{course}/outcomes', [AssessmentController::class, 'storeOutcome'])->name('course-outcomes.store');
     Route::patch('course-outcomes/{outcome}', [AssessmentController::class, 'updateOutcome'])->name('course-outcomes.update');
     Route::delete('course-outcomes/{outcome}', [AssessmentController::class, 'destroyOutcome'])->name('course-outcomes.destroy');
+
+    // Programme outcomes and CO-PO mapping
+    Route::get('programmes/{programme}/outcomes', [OutcomeMappingController::class, 'index'])->name('programme-outcomes.index');
+    Route::put('programmes/{programme}/outcomes', [OutcomeMappingController::class, 'update'])->name('programme-outcomes.update');
+    Route::post('programmes/{programme}/outcomes/defaults', [OutcomeMappingController::class, 'defaults'])->name('programme-outcomes.defaults');
+    Route::get('courses/{course}/co-po', [OutcomeMappingController::class, 'matrix'])->name('co-po.show');
+    Route::put('courses/{course}/co-po', [OutcomeMappingController::class, 'saveMatrix'])->name('co-po.update');
 
     // Scheme
     Route::get('offerings/{offering}/scheme', [AssessmentController::class, 'scheme'])->name('assessment.scheme');
