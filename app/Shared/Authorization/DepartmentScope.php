@@ -16,8 +16,8 @@ final class DepartmentScope
 {
     /**
      * @param  string|list<string>  $permissions  any of
-     * @param  bool  $homeDepartment  for per-department roles (HOD, Faculty) granted without a department,
-     *                                use the person's own department from their staff record
+     * @param  bool  $homeDepartment  kept for callers; per-department roles (HOD, Faculty) granted without a department
+     *                                always use the person's own department from their staff record
      * @return list<int>|null null = no limit
      */
     public static function for(User $user, string|array $permissions, bool $homeDepartment = false): ?array
@@ -44,19 +44,23 @@ final class DepartmentScope
                 continue;
             }
 
-            if (! $homeDepartment || ! $assignment->role->is_department_scoped) {
+            if (! $assignment->role->is_department_scoped) {
                 return null;
             }
 
-            $home ??= Employee::query()->where('user_id', $user->id)->value('department_id');
+            // A per-department role (HOD, Faculty) granted without a department means the person's own department,
+            // never every department: an HOD who also teaches must not see other departments through Faculty.
+            $home ??= Employee::query()->where('user_id', $user->id)->value('department_id') ?? false;
 
-            if ($home === null) {
-                return null;
+            if ($home !== false) {
+                $departments[] = (int) $home;
+            } else {
+                $unknownHome = true;
             }
-            $departments[] = (int) $home;
         }
 
-        return array_values(array_unique($departments));
+        // No department anywhere (staff record without one): keep the old behaviour rather than show nothing.
+        return $departments === [] && ($unknownHome ?? false) ? null : array_values(array_unique($departments));
     }
 
     /**

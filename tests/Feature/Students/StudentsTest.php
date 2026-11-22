@@ -113,6 +113,8 @@ class StudentsTest extends TestCase
         $cseDepartmentId = Department::query()->where('code', 'CSE')->value('id');
         $hod = $this->member($institution, [], ['email' => 'hod@example.edu']);
         $this->grantRole($hod, $institution, 'hod', $cseDepartmentId);
+        // HODs usually also teach: Faculty granted without a department must not open other departments.
+        $this->grantRole($hod, $institution, 'faculty');
         $faculty = $this->member($institution, [], ['email' => 'fac@example.edu']);
         $this->grantRole($faculty, $institution, 'faculty', $cseDepartmentId);
         $head = $this->member($institution, ['institution_head']);

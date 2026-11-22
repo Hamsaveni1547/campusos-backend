@@ -32,6 +32,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::put('employees/{employee}/availability', [GeneratorController::class, 'saveAvailability'])->name('employees.availability.update');
     Route::get('timetable-reports/utilisation', [GeneratorController::class, 'utilisation'])->name('timetable-reports.utilisation');
 
+    Route::get('timetable-view/targets', [ScheduleController::class, 'targets'])->name('timetable-view.targets');
     Route::get('timetable-view/week', [ScheduleController::class, 'week'])->name('timetable-view.week');
     Route::get('timetable-view/day', [ScheduleController::class, 'day'])->name('timetable-view.day');
     Route::get('me/timetable', [ScheduleController::class, 'mine'])->name('me.timetable');

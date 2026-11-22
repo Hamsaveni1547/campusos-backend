@@ -3,6 +3,7 @@
 namespace App\Modules\Students\Support;
 
 use App\Models\User;
+use App\Modules\HR\Models\Employee;
 use App\Modules\Identity\Authorization\SystemRole;
 use App\Modules\Identity\Models\RoleAssignment;
 use App\Modules\Students\Authorization\StudentsPermissions;
@@ -22,17 +23,29 @@ final class StudentScope
     public static function departmentsFor(User $user, int $institutionId): ?array
     {
         $assignments = RoleAssignment::query()
+            ->with('role:id,is_department_scoped')
             ->effective()
             ->where('institution_id', $institutionId)
             ->where('user_id', $user->id)
             ->whereHas('role.permissions', fn (Builder $query) => $query->where('name', StudentsPermissions::RecordsView))
-            ->get(['department_id']);
+            ->get(['role_id', 'department_id']);
 
-        if ($assignments->contains(fn (RoleAssignment $assignment): bool => $assignment->department_id === null)) {
-            return null;
+        $departments = [];
+
+        foreach ($assignments as $assignment) {
+            if ($assignment->department_id !== null) {
+                $departments[] = (int) $assignment->department_id;
+            } elseif (! $assignment->role->is_department_scoped) {
+                return null;
+            } elseif (($home = Employee::query()->where('user_id', $user->id)->value('department_id')) !== null) {
+                // HOD or Faculty without a department: their own department, never all of them.
+                $departments[] = (int) $home;
+            } else {
+                $unknownHome = true;
+            }
         }
 
-        return $assignments->pluck('department_id')->map(fn ($id): int => (int) $id)->unique()->values()->all();
+        return $departments === [] && ($unknownHome ?? false) ? null : array_values(array_unique($departments));
     }
 
     /**

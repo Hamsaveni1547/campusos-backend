@@ -20,6 +20,8 @@ use App\Modules\QuestionBank\Models\PaperRequestSetter;
 use App\Modules\QuestionBank\Models\QuestionPaper;
 use App\Modules\Students\Models\ProfileChangeRequest;
 use App\Modules\Students\Models\Student;
+use App\Shared\Authorization\DepartmentScope;
+use Illuminate\Database\Eloquent\Builder;
 
 /**
  * "Needs your attention": things waiting on this person right now, from their own records and permissions.
@@ -80,19 +82,19 @@ class AttentionList
     private function approvals(User $user): void
     {
         if ($user->can('assessment.marks.verify')) {
-            $this->add('marks-to-verify', 'Internal marks to verify', InternalMarkSheet::query()->where('status', 'submitted')->count(), false, null, 'marks-approvals');
+            $this->add('marks-to-verify', 'Internal marks to verify', $this->scoped(InternalMarkSheet::query()->where('status', 'submitted'), $user, 'assessment.marks.verify', 'class.offering.course')->count(), false, null, 'marks-approvals');
         }
 
         if ($user->can('leave.approve')) {
-            $this->add('leave-to-approve', 'Leave to approve', LeaveApplication::query()->where('status', 'pending')->count(), false, null, 'leave-approvals');
+            $this->add('leave-to-approve', 'Leave to approve', $this->scoped(LeaveApplication::query()->where('status', 'pending'), $user, 'leave.approve', 'employee')->count(), false, null, 'leave-approvals');
         }
 
         if ($user->can('academics.registrations.approve')) {
-            $this->add('registrations', 'Term registrations to approve', TermRegistration::query()->where('status', 'submitted')->count(), false, null, 'term-registrations');
+            $this->add('registrations', 'Term registrations to approve', $this->scoped(TermRegistration::query()->where('status', 'submitted'), $user, 'academics.registrations.approve', 'student.programme')->count(), false, null, 'term-registrations');
         }
 
         if ($user->can('students.changes.approve')) {
-            $this->add('student-corrections', 'Student correction requests', ProfileChangeRequest::query()->where('status', 'pending')->count(), false, null, 'student-corrections');
+            $this->add('student-corrections', 'Student correction requests', $this->scoped(ProfileChangeRequest::query()->where('status', 'pending'), $user, 'students.changes.approve', 'student.programme')->count(), false, null, 'student-corrections');
         }
 
         if ($user->can('feedback.complaints.handle')) {
@@ -106,12 +108,28 @@ class AttentionList
         }
 
         if ($user->can('qbank.papers.review')) {
-            $this->add('papers-to-review', 'Question papers to review', QuestionPaper::query()->where('status', 'submitted')->count(), false, null, 'question-papers');
+            $this->add('papers-to-review', 'Question papers to review', $this->scoped(QuestionPaper::query()->where('status', 'submitted'), $user, 'qbank.papers.review', 'course')->count(), false, null, 'question-papers');
         }
 
         if ($user->can('mentoring.reports.view')) {
-            $this->add('students-at-risk', 'Students at high risk', StudentRisk::query()->where('level', 'high')->count(), false, 'See the at-risk list', 'at-risk');
+            $this->add('students-at-risk', 'Students at high risk', $this->scoped(StudentRisk::query()->where('level', 'high'), $user, 'mentoring.reports.view', 'student.programme')->count(), false, 'See the at-risk list', 'at-risk');
         }
+    }
+
+    /**
+     * Limit a count to the departments the user acts for with this permission (an HOD sees their own department).
+     *
+     * @template TModel of \Illuminate\Database\Eloquent\Model
+     *
+     * @param  Builder<TModel>  $query
+     * @param  string  $path  relation path to a model with department_id
+     * @return Builder<TModel>
+     */
+    private function scoped(Builder $query, User $user, string $permission, string $path): Builder
+    {
+        $departments = DepartmentScope::for($user, $permission);
+
+        return $departments === null ? $query : $query->whereHas($path, fn (Builder $q) => $q->whereIn('department_id', $departments));
     }
 
     private function add(string $key, string $label, int $count, bool $urgent, ?string $hint, string $link): void

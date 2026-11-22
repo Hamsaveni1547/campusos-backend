@@ -221,6 +221,32 @@ class ScheduleController extends Controller
     }
 
     /**
+     * What the user may open in Timetable views: sections and teachers of their departments (all for college-wide
+     * roles) and every active room. Sections the user teaches and their own staff record are flagged `mine`.
+     */
+    public function targets(Request $request): JsonResponse
+    {
+        Gate::authorize(TimetablePermissions::View);
+        /** @var User $user */
+        $user = $request->user();
+        $departments = DepartmentScope::for($user, [TimetablePermissions::View, TimetablePermissions::Manage], homeDepartment: true);
+        $me = Employee::query()->where('user_id', $user->id)->first();
+        $taught = $me === null ? [] : OfferingSection::query()->whereHas('allocations', fn ($q) => $q->where('employee_id', $me->id))->pluck('section_id')->unique()->all();
+
+        $sections = Section::query()->with('batch')
+            ->whereHas('batch', fn ($q) => $q->where('status', 'active')->when($departments !== null, fn ($q) => $q->whereHas('programme', fn ($q) => $q->whereIn('department_id', $departments))))
+            ->get()->sortBy(fn (Section $s) => $s->batch->name.' '.$s->name)
+            ->map(fn (Section $s) => ['id' => $s->ulid, 'label' => $s->batch->name.' · '.$s->name, 'mine' => in_array($s->id, $taught, true)])->values();
+        $teachers = Employee::query()->with('user:id,name')->where('staff_type', 'teaching')->where('status', 'active')
+            ->when($departments !== null, fn ($q) => $q->whereIn('department_id', $departments))
+            ->get()->sortBy('user.name')->map(fn (Employee $e) => ['id' => $e->ulid, 'label' => $e->user->name, 'mine' => $me !== null && $e->id === $me->id])->values();
+        $rooms = Room::query()->where('status', 'active')->orderBy('code')->get()
+            ->map(fn (Room $r) => ['id' => $r->ulid, 'label' => $r->code.($r->name ? ' · '.$r->name : ''), 'mine' => false])->values();
+
+        return ApiResponse::data(['section' => $sections, 'teacher' => $teachers, 'room' => $rooms, 'limited_to_department' => $departments !== null]);
+    }
+
+    /**
      * HOD and faculty see timetables of their own department only (sections and teachers; rooms are shared).
      */
     private function assertInDepartment(Request $request, string $by, int $id): void

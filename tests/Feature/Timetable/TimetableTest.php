@@ -199,5 +199,11 @@ class TimetableTest extends TestCase
         $faculty = $this->activate('kavya@example.edu');
         $this->api('POST', 'timetable-adjustments', $faculty, ['entry_id' => $bEntry, 'date' => $monday->toDateString(), 'type' => 'cancelled'])->assertForbidden();
         $this->api('GET', 'timetable-view/week?filter[section]='.$sectionA, $faculty)->assertOk();
+
+        // Faculty open Timetable views without HR or batch rights: the lists come from timetable-view/targets.
+        $targets = $this->api('GET', 'timetable-view/targets', $faculty)->assertOk()->json('data');
+        $this->assertTrue(collect($targets['section'])->firstWhere('id', $sectionA)['mine'], 'sections Kavya teaches are flagged');
+        $this->assertTrue(collect($targets['teacher'])->firstWhere('label', 'Dr. Kavya')['mine']);
+        $this->assertNotEmpty($targets['room']);
     }
 }
