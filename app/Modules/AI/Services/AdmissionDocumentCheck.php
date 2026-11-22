@@ -10,12 +10,29 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Reads an admission document (marks card, ID, certificate) with a vision model and compares what it says
- * with what the applicant typed. The verifier still decides; this only flags mismatches.
+ * Reads an admission document with a vision model in two steps. First it decides what the document is (SSLC marks
+ * card, Aadhaar, transfer certificate...) and checks that against the document asked for; a wrong document stops there
+ * with a clear message instead of misleading name or board mismatches. Only for the right document does it compare
+ * the fields that kind of document carries with what the applicant typed. The verifier still decides.
  */
 class AdmissionDocumentCheck
 {
     public const MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
+
+    /** What the AI can recognise, with a label for messages. */
+    public const KINDS = [
+        'sslc_marks_card' => 'SSLC / 10th marks card', 'puc_marks_card' => 'PUC / 12th marks card', 'degree_marks_card' => 'degree or semester marks card',
+        'diploma_marks_card' => 'diploma marks card', 'transfer_certificate' => 'transfer certificate', 'migration_certificate' => 'migration certificate',
+        'aadhaar' => 'Aadhaar card', 'pan_card' => 'PAN card', 'passport' => 'passport', 'photo' => 'photograph', 'caste_certificate' => 'caste certificate',
+        'income_certificate' => 'income certificate', 'domicile_certificate' => 'domicile certificate', 'other' => 'another document',
+    ];
+
+    /** Fields worth comparing for each kind (the rest of the form does not appear on it). */
+    private const FIELDS = [
+        'marks_card' => ['name', 'date_of_birth', 'board', 'year_of_passing', 'percentage', 'register_number'],
+        'identity' => ['name', 'date_of_birth'],
+        'certificate' => ['name'],
+    ];
 
     /** Gemini inline uploads are limited; keep well under. */
     private const MAX_BYTES = 8 * 1024 * 1024;
@@ -23,7 +40,7 @@ class AdmissionDocumentCheck
     public function __construct(private AiGateway $ai) {}
 
     /**
-     * @return array{document_type: string, kind: string, legible: bool, notes: string, fields: list<array{field: string, label: string, typed: string|null, read: string|null, match: bool|null}>, mismatches: int}
+     * @return array<string, mixed>
      */
     public function check(Application $application, ApplicationDocument $document, User $user): array
     {
@@ -42,12 +59,35 @@ class AdmissionDocumentCheck
             fn (array $r) => Cache::put($key, $r, now()->addDays(7)),
         );
 
-        $fields = $this->compare($application, $read);
+        return $this->verdict($application, $document->document_type, $read);
+    }
+
+    /**
+     * Decide from what was read: wrong document, unreadable, or checked field by field.
+     *
+     * @param  array<string, mixed>  $read
+     * @return array{document_type: string, expected_kind: string|null, kind: string, kind_label: string, confidence: float, status: string, message: string|null, legible: bool, notes: string, fields: list<array{field: string, label: string, typed: string|null, read: string|null, match: bool|null}>, mismatches: int}
+     */
+    public function verdict(Application $application, string $documentType, array $read): array
+    {
+        $kind = array_key_exists((string) ($read['kind'] ?? ''), self::KINDS) ? (string) $read['kind'] : 'other';
+        $expected = self::expectedKind($documentType);
+        $legible = (bool) ($read['legible'] ?? false);
+        $wrong = $expected !== null && $legible && ! ($expected === 'marks_card' ? str_ends_with($kind, '_marks_card') : $kind === $expected);
+        $asked = $expected === null ? null : ($expected === 'marks_card' ? 'marks card' : self::KINDS[$expected]);
+        $fields = $wrong || ! $legible ? [] : $this->compare($application, $read, self::group($kind));
 
         return [
-            'document_type' => $document->document_type,
-            'kind' => (string) ($read['kind'] ?? 'other'),
-            'legible' => (bool) ($read['legible'] ?? false),
+            'document_type' => $documentType,
+            'expected_kind' => $expected,
+            'kind' => $kind,
+            'kind_label' => self::KINDS[$kind],
+            'confidence' => round((float) ($read['confidence'] ?? 0), 2),
+            'status' => $wrong ? 'wrong_document' : ($legible ? 'checked' : 'unreadable'),
+            'message' => $wrong
+                ? 'This looks like '.($kind === 'other' ? 'a different document' : 'the '.self::KINDS[$kind]).', not the '.$asked.'. Please upload the '.$asked.'.'
+                : ($legible ? null : 'The document could not be read clearly. Please upload a sharper photo or scan.'),
+            'legible' => $legible,
             'notes' => (string) ($read['notes'] ?? ''),
             'fields' => $fields,
             'mismatches' => count(array_filter($fields, fn (array $f): bool => $f['match'] === false)),
@@ -55,17 +95,56 @@ class AdmissionDocumentCheck
     }
 
     /**
+     * The kind a requested document code means ("sslc_marks_card", "10th_marks", "tc", "aadhar"...), or null when unknown.
+     */
+    public static function expectedKind(string $documentType): ?string
+    {
+        $t = strtolower($documentType);
+
+        return match (true) {
+            (bool) preg_match('/sslc|10th|tenth|class_?10|matric/', $t) => 'sslc_marks_card',
+            (bool) preg_match('/puc|12th|twelfth|class_?12|hsc|intermediate/', $t) => 'puc_marks_card',
+            (bool) preg_match('/diploma/', $t) => 'diploma_marks_card',
+            (bool) preg_match('/degree|semester|ug_|graduat/', $t) => 'degree_marks_card',
+            (bool) preg_match('/marks|grade_card|transcript/', $t) => 'marks_card',
+            (bool) preg_match('/transfer|(^|_)tc($|_)|leaving/', $t) => 'transfer_certificate',
+            (bool) preg_match('/migration/', $t) => 'migration_certificate',
+            (bool) preg_match('/aadh?aa?r/', $t) => 'aadhaar',
+            (bool) preg_match('/(^|_)pan($|_)/', $t) => 'pan_card',
+            (bool) preg_match('/passport/', $t) => 'passport',
+            (bool) preg_match('/photo/', $t) => 'photo',
+            (bool) preg_match('/caste|community/', $t) => 'caste_certificate',
+            (bool) preg_match('/income/', $t) => 'income_certificate',
+            (bool) preg_match('/domicile|residen/', $t) => 'domicile_certificate',
+            default => null,
+        };
+    }
+
+    private static function group(string $kind): string
+    {
+        return match (true) {
+            str_ends_with($kind, '_marks_card') => 'marks_card',
+            in_array($kind, ['aadhaar', 'pan_card', 'passport'], true) => 'identity',
+            default => 'certificate',
+        };
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function read(string $mime, string $contents, User $user): array
     {
-        $instruction = 'This is a document uploaded with a college admission application in India (usually a 10th/12th/PUC marks card, a degree marks card, a transfer certificate or an ID). '
-            .'Read it exactly as printed. Use null for anything not present. Do not guess. Percentage: as printed, or total obtained ÷ maximum × 100 if both totals are printed. Dates as YYYY-MM-DD.';
+        $instruction = 'This is a document uploaded with a college admission application in India. First decide what kind of document it is from its title, issuer and layout '
+            .'(sslc_marks_card = 10th / SSLC / Class X marks card; puc_marks_card = 12th / PUC / Class XII marks card; degree_marks_card = university semester or degree marks card; '
+            .'aadhaar = UIDAI Aadhaar card; photo = only a photograph of a person; other = anything else, such as a letter, bill, receipt or resume). '
+            .'Give your confidence in the kind from 0 to 1. Then read the fields exactly as printed. Use null for anything not present. Do not guess. '
+            .'Percentage: as printed, or total obtained ÷ maximum × 100 if both totals are printed. Dates as YYYY-MM-DD.';
 
         return (array) $this->ai->run('documents', $user, fn ($m) => $m->readDocument($instruction, $mime, $contents, [
             'type' => 'object',
             'properties' => [
-                'kind' => ['type' => 'string', 'enum' => ['marks_card', 'transfer_certificate', 'id_card', 'certificate', 'other']],
+                'kind' => ['type' => 'string', 'enum' => array_keys(self::KINDS)],
+                'confidence' => ['type' => 'number', 'description' => 'How sure the kind is, 0 to 1'],
                 'legible' => ['type' => 'boolean'],
                 'name' => ['type' => 'string', 'nullable' => true],
                 'date_of_birth' => ['type' => 'string', 'nullable' => true],
@@ -75,7 +154,7 @@ class AdmissionDocumentCheck
                 'register_number' => ['type' => 'string', 'nullable' => true],
                 'notes' => ['type' => 'string', 'description' => 'One sentence: anything a verifier should notice (blur, cut-off, signs of editing)'],
             ],
-            'required' => ['kind', 'legible', 'notes'],
+            'required' => ['kind', 'confidence', 'legible', 'notes'],
         ]))->json;
     }
 
@@ -83,7 +162,7 @@ class AdmissionDocumentCheck
      * @param  array<string, mixed>  $read
      * @return list<array{field: string, label: string, typed: string|null, read: string|null, match: bool|null}>
      */
-    private function compare(Application $application, array $read): array
+    private function compare(Application $application, array $read, string $group): array
     {
         $personal = (array) $application->personal;
         $academic = (array) $application->academic;
@@ -97,6 +176,8 @@ class AdmissionDocumentCheck
             ['percentage', 'Percentage', $typedPercentage, $read['percentage'] ?? null, fn ($a, $b) => abs((float) $a - (float) $b) <= 0.5],
             ['register_number', 'Register number', null, $read['register_number'] ?? null, null],
         ];
+
+        $rows = array_filter($rows, fn (array $row): bool => in_array($row[0], self::FIELDS[$group], true));
 
         return array_values(array_map(function (array $row): array {
             [$field, $label, $typed, $read, $same] = $row;

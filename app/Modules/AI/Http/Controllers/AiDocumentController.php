@@ -33,4 +33,17 @@ class AiDocumentController extends Controller
 
         return ApiResponse::data($check->check($application, $model, $user));
     }
+
+    /**
+     * The applicant checks their own upload: is it the document asked for, and does it match the form?
+     */
+    public function checkMyDocument(Request $request, string $application, string $document, AdmissionDocumentCheck $check): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $owned = Application::query()->where('ulid', $application)->where('user_id', $user->id)->firstOrFail();
+        $model = ApplicationDocument::query()->where('application_id', $owned->id)->where('ulid', $document)->with('file')->firstOrFail();
+
+        return ApiResponse::data($check->check($owned, $model, $user));
+    }
 }
