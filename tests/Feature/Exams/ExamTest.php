@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\Academics\Models\Course;
 use App\Modules\Exams\Models\ExamCycle;
 use App\Modules\Exams\Models\ExamRegistration;
+use App\Modules\Exams\Models\ExamSchedule;
 use App\Modules\Identity\Enums\UserStatus;
 use App\Modules\Students\Models\Student;
 use Database\Factories\UserFactory;
@@ -182,5 +183,23 @@ class ExamTest extends TestCase
         $this->api('POST', 'exam-cycles/'.$cycle.'/schedules', $admin, ['course_id' => $course, 'exam_date' => $date, 'starts_at' => '10:00', 'ends_at' => '13:00', 'max_marks' => 60])->assertCreated();
         $this->api('POST', 'exam-cycles/'.$cycle.'/schedules', $admin, ['course_id' => $other, 'exam_date' => $date, 'starts_at' => '12:00', 'ends_at' => '15:00', 'max_marks' => 60])->assertStatus(409)->assertJsonPath('code', 'SCHEDULE_CLASH');
         $this->api('POST', 'exam-cycles/'.$cycle.'/schedules', $admin, ['course_id' => $other, 'exam_date' => $date, 'starts_at' => '14:00', 'ends_at' => '17:00', 'max_marks' => 60])->assertCreated();
+
+        // Generated timetable: a free day between the two exams of the shared student, Sundays skipped.
+        $sessions = [['starts_at' => '10:00', 'ends_at' => '13:00'], ['starts_at' => '14:00', 'ends_at' => '17:00']];
+        $monday = now()->next('Monday')->toDateString();
+        $draft = $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/generate', $admin, ['from' => $monday, 'to' => now()->next('Monday')->addDays(13)->toDateString(), 'sessions' => $sessions, 'gap_days' => 1])
+            ->assertOk()->assertJsonCount(2, 'data.rows')->assertJsonPath('data.clashes', 0)->assertJsonPath('data.unplaced', [])->json('data');
+        $this->assertNotContains(now()->next('Monday')->addDays(6)->toDateString(), $draft['days'], 'Sundays are skipped');
+        $this->assertGreaterThanOrEqual(2, abs(strtotime($draft['rows'][0]['date']) - strtotime($draft['rows'][1]['date'])) / 86400);
+
+        // Moving both into one session is reported, and cannot be saved.
+        $clash = array_map(fn ($r) => ['course_id' => $r['course']['id'], 'date' => $monday, 'session' => 0], $draft['rows']);
+        $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/check', $admin, ['rows' => $clash, 'sessions' => $sessions, 'gap_days' => 1])->assertOk()->assertJsonPath('data.clashes', 2);
+        $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, ['rows' => $clash, 'sessions' => $sessions, 'gap_days' => 1])->assertStatus(409)->assertJsonPath('code', 'SCHEDULE_CLASH');
+
+        $rows = array_map(fn ($r) => ['course_id' => $r['course']['id'], 'date' => $r['date'], 'session' => $r['session']], $draft['rows']);
+        $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, ['rows' => $rows, 'sessions' => $sessions, 'gap_days' => 1])->assertOk()->assertJsonPath('data.saved', 2);
+        $this->assertSame([60.0, 60.0], ExamSchedule::query()->pluck('max_marks')->map(fn ($m) => (float) $m)->all(), 'max marks are kept');
+        $this->assertSame(array_column($draft['rows'], 'date'), ExamSchedule::query()->orderBy('exam_date')->get()->map(fn ($s) => $s->exam_date->toDateString())->all());
     }
 }

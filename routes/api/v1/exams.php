@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\Exams\Http\Controllers\ExamController;
+use App\Modules\Exams\Http\Controllers\ExamTimetableController;
 use App\Modules\Exams\Http\Controllers\MyExamController;
 use Illuminate\Support\Facades\Route;
 
@@ -20,6 +21,9 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
 
     // Timetable and marks
     Route::post('exam-cycles/{cycle}/schedules', [ExamController::class, 'storeSchedule'])->name('exam-schedules.store');
+    Route::post('exam-cycles/{cycle}/timetable/generate', [ExamTimetableController::class, 'generate'])->name('exam-timetable.generate');
+    Route::post('exam-cycles/{cycle}/timetable/check', [ExamTimetableController::class, 'check'])->name('exam-timetable.check');
+    Route::post('exam-cycles/{cycle}/timetable/apply', [ExamTimetableController::class, 'apply'])->name('exam-timetable.apply');
     Route::patch('exam-schedules/{schedule}', [ExamController::class, 'updateSchedule'])->name('exam-schedules.update');
     Route::delete('exam-schedules/{schedule}', [ExamController::class, 'destroySchedule'])->name('exam-schedules.destroy');
     Route::get('exam-schedules/{schedule}/scripts', [ExamController::class, 'scripts'])->name('exam-schedules.scripts');
