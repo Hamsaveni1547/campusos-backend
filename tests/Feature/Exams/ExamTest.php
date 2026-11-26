@@ -193,6 +193,7 @@ class ExamTest extends TestCase
         $this->assertGreaterThanOrEqual(2, abs(strtotime($draft['rows'][0]['date']) - strtotime($draft['rows'][1]['date'])) / 86400);
 
         // Moving both into one session is reported, and cannot be saved.
+        $this->assertNotSame([], $draft['rows'][0]['groups']);
         $clash = array_map(fn ($r) => ['course_id' => $r['course']['id'], 'date' => $monday, 'session' => 0], $draft['rows']);
         $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/check', $admin, ['rows' => $clash, 'sessions' => $sessions, 'gap_days' => 1])->assertOk()->assertJsonPath('data.clashes', 2);
         $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, ['rows' => $clash, 'sessions' => $sessions, 'gap_days' => 1])->assertStatus(409)->assertJsonPath('code', 'SCHEDULE_CLASH');

@@ -178,7 +178,7 @@ class ExamTimetableService
         $others = $this->otherCycleExams($cycle, $settings['sessions']);
         $result = ExamTimetableGenerator::generate($students, $days, $settings['sessions'], $settings['gap_days'], $fixed, $others);
 
-        return $this->present($students, $sources, $result['placed'], $result['unplaced'], $settings, $days, $others);
+        return $this->present($cycle, $students, $sources, $result['placed'], $result['unplaced'], $settings, $days, $others);
     }
 
     /**
@@ -194,7 +194,7 @@ class ExamTimetableService
         $students = array_diff_key($students, array_flip($settings['excluded']));
         $placed = collect($rows)->mapWithKeys(fn (array $r) => [$r['course_id'] => ['date' => $r['date'], 'session' => $r['session']]])->all();
 
-        return $this->present($students, $sources, $placed, array_values(array_diff(array_keys($students), array_keys($placed))), $settings, [], $this->otherCycleExams($cycle, $settings['sessions']));
+        return $this->present($cycle, $students, $sources, $placed, array_values(array_diff(array_keys($students), array_keys($placed))), $settings, [], $this->otherCycleExams($cycle, $settings['sessions']));
     }
 
     /**
@@ -245,11 +245,19 @@ class ExamTimetableService
      * @param  list<array<string, mixed>>  $others
      * @return array<string, mixed>
      */
-    private function present(array $students, array $sources, array $placed, array $unplaced, array $settings, array $days, array $others): array
+    private function present(ExamCycle $cycle, array $students, array $sources, array $placed, array $unplaced, array $settings, array $days, array $others): array
     {
         $courses = Course::query()->whereIn('id', array_keys($students))->get(['id', 'ulid', 'code', 'title'])->keyBy('id');
         $conflicts = ExamTimetableGenerator::conflicts($students, $placed, (int) $settings['gap_days']);
         $course = fn (int $id) => ['id' => $courses[$id]->ulid ?? null, 'code' => $courses[$id]->code ?? '?', 'title' => $courses[$id]->title ?? ''];
+
+        // Which classes write each subject ("MCA 2025 · Sem 1"), so two subjects in one session read as different students.
+        $cycle->loadMissing('term.academicYear');
+        $batchOf = Student::query()->whereIn('id', array_merge([], ...array_values($students)))->pluck('batch_id', 'id');
+        $batches = Batch::query()->with('programme')->whereIn('id', $batchOf->unique()->filter()->values())->get()->keyBy('id');
+        $groups = fn (int $id) => collect($students[$id] ?? [])->map(fn (int $student) => $batchOf[$student] ?? null)->filter()->unique()
+            ->map(fn (int $batch) => isset($batches[$batch]) ? $batches[$batch]->name.(($n = $this->semester($batches[$batch], $cycle)) ? ' · Sem '.$n : '') : null)
+            ->filter()->sort()->values()->all();
 
         // Clashes with exams of other cycles: same date and an overlapping time.
         $cross = [];
@@ -279,7 +287,7 @@ class ExamTimetableService
             'sessions' => $settings['sessions'],
             'days' => $days,
             'rows' => collect($placed)->map(fn (array $slot, int $id) => [
-                'course' => $course($id), 'source' => $sources[$id] ?? 'registered', 'students' => count($students[$id] ?? []), 'date' => $slot['date'], 'session' => $slot['session'],
+                'course' => $course($id), 'source' => $sources[$id] ?? 'registered', 'students' => count($students[$id] ?? []), 'groups' => $groups($id), 'date' => $slot['date'], 'session' => $slot['session'],
                 'conflicts' => $conflicts[$id] ?? null, 'other_cycles' => $cross[$id] ?? [],
             ])->sortBy(fn (array $r) => $r['date'].$r['session'].$r['course']['code'])->values()->all(),
             'unplaced' => array_map(fn (int $id) => [...$course($id), 'students' => count($students[$id] ?? [])], $unplaced),
