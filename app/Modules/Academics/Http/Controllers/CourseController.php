@@ -137,6 +137,15 @@ class CourseController extends Controller
             'regulation' => ['sometimes', 'nullable', 'string', 'max:50'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'status' => ['sometimes', Rule::enum(RecordStatus::class)],
+            'evaluation' => ['sometimes', 'nullable', 'array'],
+            'evaluation.cie' => ['required_with:evaluation', 'numeric', 'min:0', 'max:500'],
+            'evaluation.see' => ['required_with:evaluation', 'numeric', 'min:0', 'max:500'],
+            'evaluation.see_paper_marks' => ['required_with:evaluation', 'numeric', 'min:0', 'max:500'],
+            'evaluation.see_hours' => ['required_with:evaluation', 'numeric', 'min:0', 'max:6'],
+            'evaluation.components' => ['sometimes', 'array', 'max:5'],
+            'evaluation.components.*.kind' => ['required', Rule::in(['theory', 'lab', 'project', 'viva', 'seminar'])],
+            'evaluation.components.*.cie' => ['required', 'numeric', 'min:0', 'max:500'],
+            'evaluation.components.*.see' => ['required', 'numeric', 'min:0', 'max:500'],
         ];
     }
 
@@ -154,6 +163,25 @@ class CourseController extends Controller
             }
 
             $validated['department_id'] = $department->id;
+        }
+
+        if (isset($validated['evaluation'])) {
+            $e = $validated['evaluation'];
+            $components = array_values($e['components'] ?? []);
+
+            if ((float) $e['cie'] + (float) $e['see'] <= 0) {
+                throw new BusinessRuleException('CIE and SEE marks cannot both be 0.', 'EVALUATION_INVALID', 422);
+            }
+
+            if ((float) $e['see'] > 0 && ((float) $e['see_paper_marks'] <= 0 || (float) $e['see_hours'] <= 0)) {
+                throw new BusinessRuleException('Give the SEE paper marks and duration.', 'EVALUATION_INVALID', 422);
+            }
+
+            if ($components !== [] && (abs(array_sum(array_column($components, 'cie')) - (float) $e['cie']) > 0.001 || abs(array_sum(array_column($components, 'see')) - (float) $e['see']) > 0.001)) {
+                throw new BusinessRuleException('The components must add up to the CIE and SEE marks.', 'EVALUATION_INVALID', 422);
+            }
+
+            $validated['evaluation'] = ['cie' => (float) $e['cie'], 'see' => (float) $e['see'], 'see_paper_marks' => (float) $e['see_paper_marks'], 'see_hours' => (float) $e['see_hours'], 'components' => $components];
         }
 
         if (isset($validated['code'])) {

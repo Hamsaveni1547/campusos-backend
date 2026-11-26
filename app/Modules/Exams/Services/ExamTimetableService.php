@@ -227,7 +227,7 @@ class ExamTimetableService
                 $session = $settings['sessions'][$r['session']] ?? $settings['sessions'][0];
                 $this->exams->saveSchedule($cycle, [
                     'course_id' => $r['course_id'], 'exam_date' => $r['date'], 'starts_at' => $session['starts_at'], 'ends_at' => $session['ends_at'],
-                    'max_marks' => $marks[$r['course_id']] ?? $maxMarks,
+                    'max_marks' => $marks[$r['course_id']] ?? (Course::query()->find($r['course_id'])?->evaluation()['see_paper_marks'] ?: $maxMarks),
                 ]);
             }
 

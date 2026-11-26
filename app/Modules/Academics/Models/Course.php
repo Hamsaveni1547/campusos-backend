@@ -26,9 +26,10 @@ use Illuminate\Database\Eloquent\Relations\HasManyThrough;
  * @property string|null $description
  * @property list<string>|null $textbooks
  * @property RecordStatus $status
+ * @property array<string, mixed>|null $evaluation scheme of evaluation as saved (null = default); read it through evaluation()
  * @property-read Department $department
  */
-#[Fillable(['department_id', 'code', 'title', 'type', 'credits', 'lecture_hours', 'tutorial_hours', 'practical_hours', 'regulation', 'description', 'textbooks', 'status'])]
+#[Fillable(['department_id', 'code', 'title', 'type', 'credits', 'lecture_hours', 'tutorial_hours', 'practical_hours', 'regulation', 'description', 'textbooks', 'status', 'evaluation'])]
 class Course extends TenantModel
 {
     protected string $auditLog = 'academics';
@@ -45,6 +46,30 @@ class Course extends TenantModel
             'tutorial_hours' => 'integer',
             'practical_hours' => 'integer',
             'textbooks' => 'array',
+            'evaluation' => 'array',
+        ];
+    }
+
+    /** Default scheme of evaluation (VTU style): CIE 50, SEE 50 from a 3-hour paper of 100 marks. */
+    public const EVALUATION = ['cie' => 50.0, 'see' => 50.0, 'see_paper_marks' => 100.0, 'see_hours' => 3.0, 'components' => []];
+
+    /**
+     * Scheme of evaluation: CIE and SEE marks, the SEE paper (its marks are scaled to SEE) and duration, and
+     * optional components (theory, lab, project, viva) splitting the marks.
+     *
+     * @return array{cie: float, see: float, see_paper_marks: float, see_hours: float, components: list<array{kind: string, cie: float, see: float}>, is_default: bool}
+     */
+    public function evaluation(): array
+    {
+        $saved = (array) ($this->evaluation ?? []);
+
+        return [
+            'cie' => (float) ($saved['cie'] ?? self::EVALUATION['cie']),
+            'see' => (float) ($saved['see'] ?? self::EVALUATION['see']),
+            'see_paper_marks' => (float) ($saved['see_paper_marks'] ?? self::EVALUATION['see_paper_marks']),
+            'see_hours' => (float) ($saved['see_hours'] ?? self::EVALUATION['see_hours']),
+            'components' => array_values(array_map(fn (array $c) => ['kind' => (string) $c['kind'], 'cie' => (float) $c['cie'], 'see' => (float) $c['see']], (array) ($saved['components'] ?? []))),
+            'is_default' => $saved === [],
         ];
     }
 

@@ -385,15 +385,18 @@ class ExamController extends Controller
             'exam_date' => ['required', 'date'],
             'starts_at' => ['required', 'date_format:H:i'],
             'ends_at' => ['required', 'date_format:H:i'],
-            'max_marks' => ['required', 'numeric', 'min:1', 'max:1000'],
+            'max_marks' => ['nullable', 'numeric', 'min:1', 'max:1000'],
         ]);
 
+        $course = Course::query()->where('ulid', $validated['course_id'])->firstOrFail();
+
         return [
-            'course_id' => Course::query()->where('ulid', $validated['course_id'])->firstOrFail()->id,
+            'course_id' => $course->id,
             'exam_date' => (string) $validated['exam_date'],
             'starts_at' => (string) $validated['starts_at'],
             'ends_at' => (string) $validated['ends_at'],
-            'max_marks' => (float) $validated['max_marks'],
+            // Default: the SEE paper of the course's scheme of evaluation.
+            'max_marks' => (float) ($validated['max_marks'] ?? $course->evaluation()['see_paper_marks']),
         ];
     }
 

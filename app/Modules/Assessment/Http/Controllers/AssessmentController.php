@@ -116,6 +116,8 @@ class AssessmentController extends Controller
             'offering' => ['id' => $model->ulid, 'course' => ['id' => $model->course->ulid, 'code' => $model->course->code, 'title' => $model->course->title]],
             'can_manage' => $this->assessment->canManageOffering($this->user($request), $model),
             'total_weight' => (float) $groups->sum('weight'),
+            // The course's scheme of evaluation: the internal (CIE) marks the weights should add up to.
+            'cie_marks' => $model->course->evaluation()['cie'],
             'groups' => $groups->map(fn (AssessmentGroup $group): array => $this->group($group))->values(),
         ]);
     }

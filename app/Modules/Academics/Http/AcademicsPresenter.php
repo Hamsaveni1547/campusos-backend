@@ -33,6 +33,7 @@ final class AcademicsPresenter
             'lecture_hours' => $course->lecture_hours,
             'tutorial_hours' => $course->tutorial_hours,
             'practical_hours' => $course->practical_hours,
+            'evaluation' => $course->evaluation(),
             'ltp' => $course->ltp(),
             'regulation' => $course->regulation,
             'status' => $course->status->value,

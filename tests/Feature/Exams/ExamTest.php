@@ -212,7 +212,8 @@ class ExamTest extends TestCase
         $taken = collect($draft['rows'])->firstWhere('course.id', $course);
         $this->api('POST', 'exam-cycles/'.$test.'/schedules', $admin, ['course_id' => $course, 'exam_date' => $taken['date'], 'starts_at' => '11:00', 'ends_at' => '12:00', 'max_marks' => 30])
             ->assertStatus(409)->assertJsonPath('code', 'SCHEDULE_CLASH')->assertJsonPath('message', 'Some students have an exam of Nov 2026 at that time.');
-        $this->api('POST', 'exam-cycles/'.$test.'/schedules', $admin, ['course_id' => $course, 'exam_date' => $iaDay, 'starts_at' => '10:00', 'ends_at' => '11:00', 'max_marks' => 30])->assertCreated();
+        $this->api('POST', 'exam-cycles/'.$test.'/schedules', $admin, ['course_id' => $course, 'exam_date' => $iaDay, 'starts_at' => '10:00', 'ends_at' => '11:00'])->assertCreated()
+            ->assertJsonPath('data.max_marks', 100); // the SEE paper of the course
 
         $settings = ['sessions' => $sessions, 'gap_days' => 0, 'departments' => [$this->api('GET', 'departments', $admin)->json('data.0.id')]];
         $again = $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/generate', $admin, [...$settings, 'from' => $monday, 'to' => now()->next('Monday')->addDays(13)->toDateString()])
