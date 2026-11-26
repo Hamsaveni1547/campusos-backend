@@ -3,6 +3,7 @@
 namespace App\Providers;
 
 use Dedoc\Scramble\Scramble;
+use Illuminate\Foundation\DevCommands;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -24,6 +25,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // `composer run dev` also runs the scheduler (nightly alerts, offer expiry, text tagging) next to the API
+        // server and the queue worker, so the demo needs one command.
+        DevCommands::artisan('schedule:work', 'scheduler');
     }
 }

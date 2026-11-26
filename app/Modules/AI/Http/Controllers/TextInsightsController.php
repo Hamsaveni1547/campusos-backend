@@ -3,6 +3,7 @@
 namespace App\Modules\AI\Http\Controllers;
 
 use App\Models\User;
+use App\Modules\AI\Prompts\TextTagger;
 use App\Modules\AI\Services\TextAnalytics;
 use App\Modules\Feedback\Authorization\FeedbackPermissions;
 use App\Modules\Institution\Models\Department;
@@ -35,12 +36,13 @@ class TextInsightsController extends Controller
     }
 
     /**
-     * Tag new comments now instead of waiting for the nightly run (up to 100 at a time).
+     * Tag new comments now instead of waiting for the nightly run: one batch per request, so the AI calls stay inside
+     * the request's time limit (the nightly run tags the rest).
      */
     public function analyse(Request $request): JsonResponse
     {
         Gate::authorize(FeedbackPermissions::ResultsView);
-        $tagged = $this->analytics->analysePending($this->user($request), 100);
+        $tagged = $this->analytics->analysePending($this->user($request), TextTagger::BATCH);
 
         return ApiResponse::data(['tagged' => $tagged, 'pending' => $this->analytics->pendingCount()]);
     }

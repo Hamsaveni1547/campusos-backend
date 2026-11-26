@@ -84,7 +84,7 @@ class HealthChecker
         $minutes = $oldest === null ? 0 : (int) floor((time() - (int) $oldest) / 60);
 
         return $waiting > 0 && $minutes >= 5
-            ? ['status' => 'warn', 'message' => "{$waiting} job(s) waiting, the oldest for {$minutes} minutes. Is `php artisan queue:work` running? Emails and import checks wait for it.", 'latency_ms' => $result['latency_ms']]
+            ? ['status' => 'warn', 'message' => "{$waiting} job(s) waiting, the oldest for {$minutes} minutes. Is the queue worker running? Start the API with `composer run dev` (server, queue worker and scheduler together); emails, imports and AI reads wait for it.", 'latency_ms' => $result['latency_ms']]
             : [...$result, 'message' => "{$waiting} job(s) waiting."];
     }
 
