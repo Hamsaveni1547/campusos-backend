@@ -24,7 +24,7 @@
         .muted { color: #6b7280; }
         .stamp { margin-top: 36px; }
         .stamp td { width: 50%; }
-        .pageno:after { content: "Page " counter(page) " of " counter(pages); }
+        .pageno:after { content: "Page " counter(page); }
         .foot { position: fixed; bottom: -40px; left: 0; right: 0; border-top: 1px solid #e5e7eb; padding-top: 6px; font-size: 9px; color: #6b7280; }
     </style>
 </head>
