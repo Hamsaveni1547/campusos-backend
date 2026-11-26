@@ -25,6 +25,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $verified_at
  * @property int|null $published_by
  * @property Carbon|null $published_at
+ * @property array<string, mixed>|null $timetable_settings last settings used to generate the exam timetable
  * @property-read Term $term
  * @property-read User|null $processor
  * @property-read User|null $verifier
@@ -40,7 +41,7 @@ class ExamCycle extends TenantModel
 
     protected function casts(): array
     {
-        return ['registration_ends_on' => 'date', 'processed_at' => 'datetime', 'verified_at' => 'datetime', 'published_at' => 'datetime'];
+        return ['registration_ends_on' => 'date', 'processed_at' => 'datetime', 'verified_at' => 'datetime', 'published_at' => 'datetime', 'timetable_settings' => 'array'];
     }
 
     /**

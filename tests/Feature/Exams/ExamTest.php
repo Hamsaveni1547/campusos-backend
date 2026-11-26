@@ -201,5 +201,31 @@ class ExamTest extends TestCase
         $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, ['rows' => $rows, 'sessions' => $sessions, 'gap_days' => 1])->assertOk()->assertJsonPath('data.saved', 2);
         $this->assertSame([60.0, 60.0], ExamSchedule::query()->pluck('max_marks')->map(fn ($m) => (float) $m)->all(), 'max marks are kept');
         $this->assertSame(array_column($draft['rows'], 'date'), ExamSchedule::query()->orderBy('exam_date')->get()->map(fn ($s) => $s->exam_date->toDateString())->all());
+
+        // Settings are remembered for the cycle.
+        $this->api('GET', 'exam-cycles/'.$cycle.'/timetable', $admin)->assertOk()->assertJsonPath('data.settings.gap_days', 1)->assertJsonPath('data.settings.sessions.1.starts_at', '14:00')->assertJsonCount(1, 'data.departments');
+
+        // Another cycle of the term (an internal test) for the same student: never at the same time as this cycle.
+        $iaDay = now()->next('Monday')->addDays(4)->toDateString();
+        $test = $this->api('POST', 'exam-cycles', $admin, ['name' => 'IA-2', 'type' => 'supplementary', 'term_id' => $term])->json('data.id');
+        ExamRegistration::query()->create(['exam_cycle_id' => ExamCycle::query()->where('ulid', $test)->value('id'), 'student_id' => Student::query()->value('id'), 'course_id' => Course::query()->where('ulid', $course)->value('id'), 'kind' => 'backlog']);
+        $taken = collect($draft['rows'])->firstWhere('course.id', $course);
+        $this->api('POST', 'exam-cycles/'.$test.'/schedules', $admin, ['course_id' => $course, 'exam_date' => $taken['date'], 'starts_at' => '11:00', 'ends_at' => '12:00', 'max_marks' => 30])
+            ->assertStatus(409)->assertJsonPath('code', 'SCHEDULE_CLASH')->assertJsonPath('message', 'Some students have an exam of Nov 2026 at that time.');
+        $this->api('POST', 'exam-cycles/'.$test.'/schedules', $admin, ['course_id' => $course, 'exam_date' => $iaDay, 'starts_at' => '10:00', 'ends_at' => '11:00', 'max_marks' => 30])->assertCreated();
+
+        $settings = ['sessions' => $sessions, 'gap_days' => 0, 'departments' => [$this->api('GET', 'departments', $admin)->json('data.0.id')]];
+        $again = $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/generate', $admin, [...$settings, 'from' => $monday, 'to' => now()->next('Monday')->addDays(13)->toDateString()])
+            ->assertOk()->assertJsonPath('data.clashes', 0)->assertJsonPath('data.subjects', 2)->json('data.rows');
+        $this->assertFalse(collect($again)->contains(fn ($r) => $r['date'] === $iaDay && $r['session'] === 0), 'the morning of the internal test stays free for its students');
+
+        $onTest = array_map(fn ($r) => ['course_id' => $r['course']['id'], 'date' => $r['course']['id'] === $course ? $iaDay : $r['date'], 'session' => $r['course']['id'] === $course ? 0 : $r['session']], $again);
+        $checked = $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/check', $admin, [...$settings, 'rows' => $onTest])->assertOk()->assertJsonPath('data.clashes', 1)->json('data.rows');
+        $this->assertSame('IA-2 · 21CS51', collect($checked)->firstWhere('course.id', $course)['other_cycles'][0]['exam']);
+        $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, [...$settings, 'rows' => $onTest])->assertStatus(409)->assertJsonPath('code', 'SCHEDULE_CLASH');
+
+        // Every subject needs a date before saving.
+        $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, [...$settings, 'rows' => [array_map(fn ($r) => ['course_id' => $r['course']['id'], 'date' => $r['date'], 'session' => $r['session']], $again)[0]]])
+            ->assertStatus(422)->assertJsonPath('code', 'SUBJECTS_UNPLACED');
     }
 }

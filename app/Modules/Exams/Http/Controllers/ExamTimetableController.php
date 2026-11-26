@@ -6,6 +6,7 @@ use App\Modules\Academics\Models\Course;
 use App\Modules\Exams\Authorization\ExamPermissions;
 use App\Modules\Exams\Models\ExamCycle;
 use App\Modules\Exams\Services\ExamTimetableService;
+use App\Modules\Institution\Models\Department;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Http\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -24,7 +25,28 @@ class ExamTimetableController extends Controller
     public function __construct(private ExamTimetableService $timetable) {}
 
     /**
-     * A draft (not saved): `from`, `to`, `sessions[] {starts_at, ends_at}`, `gap_days` 0–3, `sundays?`, `keep_existing?`.
+     * What the generator page starts from: the remembered settings of this cycle (or defaults) and the departments.
+     */
+    public function setup(ExamCycle $cycle): JsonResponse
+    {
+        Gate::authorize(ExamPermissions::CyclesManage);
+        $saved = (array) ($cycle->timetable_settings ?? []);
+        $departments = Department::query()->orderBy('name')->get(['id', 'ulid', 'name', 'code']);
+        $ulid = $departments->pluck('ulid', 'id');
+
+        return ApiResponse::data([
+            'settings' => $saved === [] ? null : [
+                ...$saved,
+                'departments' => array_values(array_filter(array_map(fn ($id) => $ulid[$id] ?? null, $saved['departments'] ?? []))),
+                'excluded' => Course::query()->whereIn('id', $saved['excluded'] ?? [])->pluck('ulid')->all(),
+            ],
+            'departments' => $departments->map(fn (Department $d) => ['id' => $d->ulid, 'name' => $d->name, 'code' => $d->code])->values(),
+        ]);
+    }
+
+    /**
+     * A draft (not saved): `from`, `to`, `sessions[] {starts_at, ends_at}`, `gap_days` 0–3, `sundays?`, `keep_existing?`,
+     * `departments[]?` (empty = all), `excluded[]?` course ids left out. Remembered for the cycle.
      */
     public function generate(Request $request, ExamCycle $cycle): JsonResponse
     {
@@ -32,21 +54,26 @@ class ExamTimetableController extends Controller
         $v = $request->validate([
             'from' => ['required', 'date'], 'to' => ['required', 'date', 'after_or_equal:from'],
             'gap_days' => ['required', 'integer', 'min:0', 'max:3'], 'sundays' => ['boolean'], 'keep_existing' => ['boolean'],
-            ...$this->sessionRules(),
+            ...$this->sessionRules(), ...$this->scopeRules(),
         ]);
 
-        return ApiResponse::data($this->timetable->draft($cycle, Carbon::parse($v['from']), Carbon::parse($v['to']), $this->sessions($v), (int) $v['gap_days'], (bool) ($v['sundays'] ?? false), (bool) ($v['keep_existing'] ?? false)));
+        return ApiResponse::data($this->timetable->draft($cycle, [
+            'from' => Carbon::parse($v['from'])->toDateString(), 'to' => Carbon::parse($v['to'])->toDateString(), 'sessions' => $this->sessions($v),
+            'gap_days' => (int) $v['gap_days'], 'sundays' => (bool) ($v['sundays'] ?? false), 'keep_existing' => (bool) ($v['keep_existing'] ?? false),
+            ...$this->scope($v),
+        ]));
     }
 
     /**
-     * Clashes in a timetable edited by hand: `rows[] {course_id, date, session}`, `sessions[]`, `gap_days`.
+     * Clashes, coverage and capacity of a timetable edited by hand: `rows[] {course_id, date, session}`, `sessions[]`,
+     * `gap_days`, `departments[]?`, `excluded[]?`.
      */
     public function check(Request $request, ExamCycle $cycle): JsonResponse
     {
         Gate::authorize(ExamPermissions::CyclesManage);
-        $v = $request->validate([...$this->rowRules(), ...$this->sessionRules(), 'gap_days' => ['required', 'integer', 'min:0', 'max:3']]);
+        $v = $request->validate([...$this->rowRules(), ...$this->sessionRules(), ...$this->scopeRules(), 'gap_days' => ['required', 'integer', 'min:0', 'max:3']]);
 
-        return ApiResponse::data($this->timetable->check($cycle, $this->rows($v), $this->sessions($v), (int) $v['gap_days']));
+        return ApiResponse::data($this->timetable->check($cycle, $this->rows($v), ['sessions' => $this->sessions($v), 'gap_days' => (int) $v['gap_days'], ...$this->scope($v)]));
     }
 
     /**
@@ -60,10 +87,30 @@ class ExamTimetableController extends Controller
             throw new BusinessRuleException('Evaluation has started; change single exams instead.', 'INVALID_STATUS', 409);
         }
 
-        $v = $request->validate([...$this->rowRules(), ...$this->sessionRules(), 'gap_days' => ['required', 'integer', 'min:0', 'max:3'], 'max_marks' => ['nullable', 'numeric', 'min:1', 'max:1000']]);
-        $saved = $this->timetable->apply($cycle, $this->rows($v), $this->sessions($v), (int) $v['gap_days'], (float) ($v['max_marks'] ?? 100));
+        $v = $request->validate([...$this->rowRules(), ...$this->sessionRules(), ...$this->scopeRules(), 'gap_days' => ['required', 'integer', 'min:0', 'max:3'], 'max_marks' => ['nullable', 'numeric', 'min:1', 'max:1000']]);
+        $saved = $this->timetable->apply($cycle, $this->rows($v), ['sessions' => $this->sessions($v), 'gap_days' => (int) $v['gap_days'], ...$this->scope($v)], (float) ($v['max_marks'] ?? 100));
 
         return ApiResponse::data(['saved' => $saved]);
+    }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    private function scopeRules(): array
+    {
+        return ['departments' => ['nullable', 'array'], 'departments.*' => ['string', 'size:26'], 'excluded' => ['nullable', 'array'], 'excluded.*' => ['string', 'size:26']];
+    }
+
+    /**
+     * @param  array<string, mixed>  $v
+     * @return array{departments: list<int>, excluded: list<int>}
+     */
+    private function scope(array $v): array
+    {
+        return [
+            'departments' => Department::query()->whereIn('ulid', $v['departments'] ?? [])->pluck('id')->map(fn ($id) => (int) $id)->all(),
+            'excluded' => Course::query()->whereIn('ulid', $v['excluded'] ?? [])->pluck('id')->map(fn ($id) => (int) $id)->all(),
+        ];
     }
 
     /**

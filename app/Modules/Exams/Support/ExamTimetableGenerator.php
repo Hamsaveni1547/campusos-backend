@@ -14,14 +14,30 @@ final class ExamTimetableGenerator
      * @param  list<string>  $days  exam dates (Y-m-d) in order, holidays and Sundays already removed
      * @param  list<array{starts_at: string, ends_at: string}>  $sessions
      * @param  array<int, array{date: string, session: int}>  $fixed  course id => kept placement
+     * @param  list<array{date: string, session: int|null, students: list<int>}>  $blocked  exams of other cycles: their
+     *                                                                                      students are busy then (session null = outside every session, still counts for the free days)
      * @return array{placed: array<int, array{date: string, session: int}>, unplaced: list<int>}
      */
-    public static function generate(array $students, array $days, array $sessions, int $gap, array $fixed = []): array
+    public static function generate(array $students, array $days, array $sessions, int $gap, array $fixed = [], array $blocked = []): array
     {
         $dayIndex = array_flip($days);
         $taken = [];   // student => list of day indexes with an exam
         $busy = [];    // "day|session" => student => true
         $placed = [];
+
+        foreach ($blocked as $exam) {
+            if (! isset($dayIndex[$exam['date']])) {
+                continue;
+            }
+
+            foreach ($exam['students'] as $student) {
+                $taken[$student][] = $dayIndex[$exam['date']];
+
+                if ($exam['session'] !== null) {
+                    $busy[$dayIndex[$exam['date']].'|'.$exam['session']][$student] = true;
+                }
+            }
+        }
 
         $book = function (int $course, int $day, int $session) use (&$taken, &$busy, &$placed, $students, $days): void {
             $placed[$course] = ['date' => $days[$day], 'session' => $session];
@@ -95,7 +111,7 @@ final class ExamTimetableGenerator
 
                 if ($days === 0 && $o['session'] === $slot['session']) {
                     $same += array_flip($shared);
-                } elseif ($days <= $gap) {
+                } elseif ($gap > 0 && $days <= $gap) {
                     $close += array_flip($shared);
                 }
             }

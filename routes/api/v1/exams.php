@@ -21,6 +21,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
 
     // Timetable and marks
     Route::post('exam-cycles/{cycle}/schedules', [ExamController::class, 'storeSchedule'])->name('exam-schedules.store');
+    Route::get('exam-cycles/{cycle}/timetable', [ExamTimetableController::class, 'setup'])->name('exam-timetable.setup');
     Route::post('exam-cycles/{cycle}/timetable/generate', [ExamTimetableController::class, 'generate'])->name('exam-timetable.generate');
     Route::post('exam-cycles/{cycle}/timetable/check', [ExamTimetableController::class, 'check'])->name('exam-timetable.check');
     Route::post('exam-cycles/{cycle}/timetable/apply', [ExamTimetableController::class, 'apply'])->name('exam-timetable.apply');

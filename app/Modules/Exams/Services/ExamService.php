@@ -191,6 +191,17 @@ class ExamService
             throw new BusinessRuleException($clashes.' student(s) have another exam at that time.', 'SCHEDULE_CLASH', 409, ['students' => $clashes]);
         }
 
+        // The same students may sit an exam of another cycle of the term (e.g. an internal test) at that time.
+        $elsewhere = ExamSchedule::query()->with('cycle')
+            ->whereHas('cycle', fn ($q) => $q->where('term_id', $cycle->term_id)->whereKeyNot($cycle->id))
+            ->whereDate('exam_date', $data['exam_date'])->where('starts_at', '<', $data['ends_at'])->where('ends_at', '>', $data['starts_at'])
+            ->get()
+            ->first(fn (ExamSchedule $other) => $other->cycle->registrations()->where('course_id', $other->course_id)->whereIn('student_id', $students)->exists());
+
+        if ($elsewhere !== null) {
+            throw new BusinessRuleException('Some students have an exam of '.$elsewhere->cycle->name.' at that time.', 'SCHEDULE_CLASH', 409, ['cycle' => $elsewhere->cycle->name]);
+        }
+
         $schedule ??= new ExamSchedule(['exam_cycle_id' => $cycle->id]);
         $schedule->fill($data)->save();
 
