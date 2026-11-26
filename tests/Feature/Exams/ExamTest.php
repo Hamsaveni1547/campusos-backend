@@ -4,10 +4,13 @@ namespace Tests\Feature\Exams;
 
 use App\Models\User;
 use App\Modules\Academics\Models\Course;
+use App\Modules\Academics\Models\Curriculum;
+use App\Modules\Academics\Models\CurriculumCourse;
 use App\Modules\Exams\Models\ExamCycle;
 use App\Modules\Exams\Models\ExamRegistration;
 use App\Modules\Exams\Models\ExamSchedule;
 use App\Modules\Identity\Enums\UserStatus;
+use App\Modules\Institution\Models\Programme;
 use App\Modules\Students\Models\Student;
 use Database\Factories\UserFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -229,5 +232,44 @@ class ExamTest extends TestCase
         // Every subject needs a date before saving.
         $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, [...$settings, 'rows' => [array_map(fn ($r) => ['course_id' => $r['course']['id'], 'date' => $r['date'], 'session' => $r['session']], $again)[0]]])
             ->assertStatus(422)->assertJsonPath('code', 'SUBJECTS_UNPLACED');
+    }
+
+    public function test_timetable_for_one_programme_and_semester_keeps_other_semesters_and_prints_officially(): void
+    {
+        ['admin' => $admin, 'term' => $term, 'course' => $course] = $this->campus();
+        $department = $this->api('GET', 'departments', $admin)->json('data.0.id');
+        $programme = Programme::query()->firstOrFail();
+        $semOne = $this->api('POST', 'courses', $admin, ['department_id' => $department, 'code' => '21CS13', 'title' => 'Operating System Concepts and Practice for Modern Computer Systems', 'type' => 'theory', 'credits' => 3])->json('data.id');
+        $semThree = $this->api('POST', 'courses', $admin, ['department_id' => $department, 'code' => '21CS31', 'title' => 'Cloud Computing', 'type' => 'theory', 'credits' => 3])->json('data.id');
+        $curriculum = (new Curriculum)->forceFill(['institution_id' => $programme->institution_id, 'programme_id' => $programme->id, 'regulation' => '2022', 'version' => 1, 'status' => 'approved']);
+        $curriculum->save();
+        foreach ([[$course, 1], [$semOne, 1], [$semThree, 3]] as [$ulid, $semester]) {
+            CurriculumCourse::query()->create(['curriculum_id' => $curriculum->id, 'course_id' => Course::query()->where('ulid', $ulid)->value('id'), 'term_number' => $semester, 'category' => 'pcc', 'is_elective' => false]);
+        }
+
+        $cycle = $this->api('POST', 'exam-cycles', $admin, ['name' => 'Dec 2026', 'type' => 'regular', 'term_id' => $term])->json('data.id');
+        $this->api('GET', 'exam-cycles/'.$cycle.'/timetable', $admin)->assertOk()->assertJsonPath('data.programmes.0.code', 'BE-CSE')->assertJsonPath('data.programmes.0.semesters', 8);
+
+        // A semester 3 exam already saved in this cycle stays when semester 1 is planned and saved.
+        $monday = now()->next('Monday');
+        $this->api('POST', 'exam-cycles/'.$cycle.'/schedules', $admin, ['course_id' => $semThree, 'exam_date' => $monday->toDateString(), 'starts_at' => '10:00', 'ends_at' => '13:00', 'max_marks' => 100])->assertCreated();
+
+        $settings = ['programme_id' => $programme->ulid, 'semester' => 1, 'sessions' => [['starts_at' => '10:00', 'ends_at' => '13:00']], 'gap_days' => 1];
+        $draft = $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/generate', $admin, [...$settings, 'from' => $monday->toDateString(), 'to' => $monday->copy()->addDays(10)->toDateString()])
+            ->assertOk()->assertJsonPath('data.subjects', 2)->assertJsonPath('data.clashes', 0)->assertJsonPath('data.unplaced', [])->json('data');
+        $this->assertEqualsCanonicalizing(['21CS51', '21CS13'], array_column(array_column($draft['rows'], 'course'), 'code'), 'only semester 1 subjects, none from semester 3');
+
+        $rows = array_map(fn ($r) => ['course_id' => $r['course']['id'], 'date' => $r['date'], 'session' => $r['session']], $draft['rows']);
+        $this->api('POST', 'exam-cycles/'.$cycle.'/timetable/apply', $admin, [...$settings, 'rows' => $rows])->assertOk()->assertJsonPath('data.saved', 2);
+        $this->assertSame(3, ExamSchedule::query()->count(), 'the semester 3 exam is kept');
+        $this->api('GET', 'exam-cycles/'.$cycle.'/timetable', $admin)->assertJsonPath('data.settings.programme_id', $programme->ulid)->assertJsonPath('data.settings.semester', 1);
+
+        // The official timetable: semester 1 only, as a PDF (download, or inline to print).
+        $pdf = $this->api('GET', 'exam-cycles/'.$cycle.'/timetable/pdf?programme_id='.$programme->ulid.'&semester=1', $admin)->assertOk();
+        $this->assertStringStartsWith('%PDF', $pdf->getContent());
+        $this->assertStringContainsString('attachment', (string) $pdf->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('inline', (string) $this->api('GET', 'exam-cycles/'.$cycle.'/timetable/pdf?programme_id='.$programme->ulid.'&semester=1&inline=1', $admin)->assertOk()->headers->get('Content-Disposition'));
+        $this->api('GET', 'exam-cycles/'.$cycle.'/timetable/pdf?programme_id='.$programme->ulid.'&semester=2', $admin)->assertStatus(422)->assertJsonPath('code', 'NO_SCHEDULE');
+        $this->api('GET', 'exam-cycles/'.$cycle.'/timetable/pdf?programme_id='.$programme->ulid.'&semester=1', $this->activate('kavya@example.edu'))->assertForbidden();
     }
 }

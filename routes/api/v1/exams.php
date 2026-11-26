@@ -25,6 +25,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::post('exam-cycles/{cycle}/timetable/generate', [ExamTimetableController::class, 'generate'])->name('exam-timetable.generate');
     Route::post('exam-cycles/{cycle}/timetable/check', [ExamTimetableController::class, 'check'])->name('exam-timetable.check');
     Route::post('exam-cycles/{cycle}/timetable/apply', [ExamTimetableController::class, 'apply'])->name('exam-timetable.apply');
+    Route::get('exam-cycles/{cycle}/timetable/pdf', [ExamTimetableController::class, 'pdf'])->name('exam-timetable.pdf');
     Route::patch('exam-schedules/{schedule}', [ExamController::class, 'updateSchedule'])->name('exam-schedules.update');
     Route::delete('exam-schedules/{schedule}', [ExamController::class, 'destroySchedule'])->name('exam-schedules.destroy');
     Route::get('exam-schedules/{schedule}/scripts', [ExamController::class, 'scripts'])->name('exam-schedules.scripts');

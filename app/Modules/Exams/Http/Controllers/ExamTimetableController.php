@@ -7,6 +7,8 @@ use App\Modules\Exams\Authorization\ExamPermissions;
 use App\Modules\Exams\Models\ExamCycle;
 use App\Modules\Exams\Services\ExamTimetableService;
 use App\Modules\Institution\Models\Department;
+use App\Modules\Institution\Models\Programme;
+use App\Shared\Documents\DocumentPdf;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Http\ApiResponse;
 use Illuminate\Http\JsonResponse;
@@ -14,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Generate, check and save an exam cycle's timetable.
@@ -33,13 +36,16 @@ class ExamTimetableController extends Controller
         $saved = (array) ($cycle->timetable_settings ?? []);
         $departments = Department::query()->orderBy('name')->get(['id', 'ulid', 'name', 'code']);
         $ulid = $departments->pluck('ulid', 'id');
+        $programmes = Programme::query()->where('status', 'active')->orderBy('name')->get(['id', 'ulid', 'name', 'code', 'total_terms']);
 
         return ApiResponse::data([
             'settings' => $saved === [] ? null : [
                 ...$saved,
                 'departments' => array_values(array_filter(array_map(fn ($id) => $ulid[$id] ?? null, $saved['departments'] ?? []))),
                 'excluded' => Course::query()->whereIn('id', $saved['excluded'] ?? [])->pluck('ulid')->all(),
+                'programme_id' => $programmes->firstWhere('id', $saved['programme'] ?? null)?->ulid,
             ],
+            'programmes' => $programmes->map(fn (Programme $p) => ['id' => $p->ulid, 'name' => $p->name, 'code' => $p->code, 'semesters' => (int) $p->total_terms])->values(),
             'departments' => $departments->map(fn (Department $d) => ['id' => $d->ulid, 'name' => $d->name, 'code' => $d->code])->values(),
         ]);
     }
@@ -94,20 +100,43 @@ class ExamTimetableController extends Controller
     }
 
     /**
+     * The official timetable of one programme and semester as a PDF: `programme_id`, `semester`, `inline?` (to print).
+     */
+    public function pdf(Request $request, ExamCycle $cycle, DocumentPdf $pdf): Response
+    {
+        Gate::authorize(ExamPermissions::CyclesManage);
+        $v = $request->validate(['programme_id' => ['required', 'string', 'size:26'], 'semester' => ['required', 'integer', 'min:1', 'max:12'], 'inline' => ['boolean']]);
+        $programme = Programme::query()->where('ulid', $v['programme_id'])->firstOrFail();
+        $t = $this->timetable->official($cycle, $programme, (int) $v['semester']);
+        $title = 'Examination timetable';
+
+        return $pdf->download('exam_timetable', $cycle->ulid.':'.$programme->ulid.':'.$v['semester'], $title, $programme->name.' · Semester '.$v['semester'], 'pdf.exam-timetable', ['t' => $t],
+            ['Examination' => $cycle->name, 'Programme' => $programme->name, 'Semester' => (int) $v['semester'], 'Subjects' => count($t['rows'])],
+            'exam-timetable-'.$programme->code.'-sem-'.$v['semester'], inline: (bool) ($v['inline'] ?? false));
+    }
+
+    /**
      * @return array<string, list<string>>
      */
     private function scopeRules(): array
     {
-        return ['departments' => ['nullable', 'array'], 'departments.*' => ['string', 'size:26'], 'excluded' => ['nullable', 'array'], 'excluded.*' => ['string', 'size:26']];
+        return [
+            'departments' => ['nullable', 'array'], 'departments.*' => ['string', 'size:26'], 'excluded' => ['nullable', 'array'], 'excluded.*' => ['string', 'size:26'],
+            'programme_id' => ['nullable', 'string', 'size:26'], 'semester' => ['nullable', 'required_with:programme_id', 'integer', 'min:1', 'max:12'],
+        ];
     }
 
     /**
      * @param  array<string, mixed>  $v
-     * @return array{departments: list<int>, excluded: list<int>}
+     * @return array{departments: list<int>, excluded: list<int>, programme: int|null, semester: int|null}
      */
     private function scope(array $v): array
     {
+        $programme = isset($v['programme_id']) ? (int) Programme::query()->where('ulid', $v['programme_id'])->firstOrFail()->id : null;
+
         return [
+            'programme' => $programme,
+            'semester' => $programme === null ? null : (int) $v['semester'],
             'departments' => Department::query()->whereIn('ulid', $v['departments'] ?? [])->pluck('id')->map(fn ($id) => (int) $id)->all(),
             'excluded' => Course::query()->whereIn('ulid', $v['excluded'] ?? [])->pluck('id')->map(fn ($id) => (int) $id)->all(),
         ];

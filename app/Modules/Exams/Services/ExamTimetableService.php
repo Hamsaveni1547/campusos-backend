@@ -14,10 +14,13 @@ use App\Modules\Institution\Enums\RoomType;
 use App\Modules\Institution\Enums\TermType;
 use App\Modules\Institution\Models\Batch;
 use App\Modules\Institution\Models\CalendarEvent;
+use App\Modules\Institution\Models\Programme;
 use App\Modules\Institution\Models\Room;
 use App\Modules\Students\Models\Student;
 use App\Shared\Exceptions\BusinessRuleException;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -35,24 +38,21 @@ class ExamTimetableService
      * Subjects with their students and where they came from.
      *
      * @param  list<int>  $departments  empty = every department
+     * @param  int|null  $programme  with $semester: only that programme's subjects of that semester
      * @return array{students: array<int, list<int>>, sources: array<int, string>}
      */
-    public function subjects(ExamCycle $cycle, array $departments = []): array
+    public function subjects(ExamCycle $cycle, array $departments = [], ?int $programme = null, ?int $semester = null): array
     {
+        if ($programme !== null && $semester !== null) {
+            return $this->programmeSubjects($cycle, $programme, $semester);
+        }
+
         $students = [];
         $sources = [];
         $inDepartments = fn (int $courseId) => $departments === [] || in_array((int) Course::query()->whereKey($courseId)->value('department_id'), $departments, true);
 
         // 1. Registered: the cycle's exam registrations, or (before registration opens) the term's course registrations.
-        $rows = $cycle->registrations()->get(['course_id', 'student_id']);
-
-        if ($rows->isEmpty()) {
-            $rows = CourseRegistration::query()
-                ->join('term_registrations', 'term_registrations.id', '=', 'course_registrations.term_registration_id')
-                ->join('course_offerings', 'course_offerings.id', '=', 'course_registrations.course_offering_id')
-                ->where('term_registrations.term_id', $cycle->term_id)->where('term_registrations.status', '!=', 'rejected')
-                ->get(['course_offerings.course_id', 'term_registrations.student_id']);
-        }
+        $rows = $this->registrations($cycle);
 
         foreach ($rows->groupBy('course_id') as $courseId => $group) {
             if ($inDepartments((int) $courseId)) {
@@ -89,6 +89,113 @@ class ExamTimetableService
     }
 
     /**
+     * One programme's subjects of one semester (from its approved curriculum), never another semester's. Core subjects
+     * are written by every active student of the batches in that semester this term, plus anyone registered (repeaters);
+     * electives only by the students registered for them.
+     *
+     * @return array{students: array<int, list<int>>, sources: array<int, string>}
+     */
+    public function programmeSubjects(ExamCycle $cycle, int $programme, int $semester): array
+    {
+        $cycle->loadMissing('term.academicYear');
+        $curriculum = Curriculum::query()->where('programme_id', $programme)->where('status', CurriculumStatus::Approved)->orderByDesc('version')->first();
+
+        if ($curriculum === null) {
+            return ['students' => [], 'sources' => []];
+        }
+
+        $batchStudents = Batch::query()->with('programme')->where('programme_id', $programme)->where('status', 'active')->get()
+            ->filter(fn (Batch $batch) => $this->semester($batch, $cycle) === $semester)
+            ->flatMap(fn (Batch $batch) => Student::query()->where('batch_id', $batch->id)->where('status', 'active')->pluck('id'))
+            ->map(fn ($id) => (int) $id)->values()->all();
+        $registered = $this->registrations($cycle)->groupBy('course_id');
+        $students = [];
+        $sources = [];
+
+        foreach (CurriculumCourse::query()->where('curriculum_id', $curriculum->id)->where('term_number', $semester)->get(['course_id', 'is_elective']) as $entry) {
+            $id = (int) $entry->course_id;
+            $taking = ($registered[$id] ?? collect())->pluck('student_id')->map(fn ($s) => (int) $s)->all();
+
+            if ($entry->is_elective && $taking === []) {
+                continue;
+            }
+
+            $students[$id] = array_values(array_unique($entry->is_elective ? $taking : [...$batchStudents, ...$taking]));
+            $sources[$id] = $taking !== [] ? 'registered' : 'curriculum';
+        }
+
+        return ['students' => $students, 'sources' => $sources];
+    }
+
+    /**
+     * Who writes what: the cycle's exam registrations, or (before registration opens) the term's course registrations.
+     *
+     * @return Collection<int, Model>
+     */
+    private function registrations(ExamCycle $cycle): Collection
+    {
+        $rows = $cycle->registrations()->get(['course_id', 'student_id']);
+
+        if ($rows->isEmpty()) {
+            $rows = CourseRegistration::query()
+                ->join('term_registrations', 'term_registrations.id', '=', 'course_registrations.term_registration_id')
+                ->join('course_offerings', 'course_offerings.id', '=', 'course_registrations.course_offering_id')
+                ->where('term_registrations.term_id', $cycle->term_id)->where('term_registrations.status', '!=', 'rejected')
+                ->get(['course_offerings.course_id', 'term_registrations.student_id']);
+        }
+
+        return $rows->toBase();
+    }
+
+    /**
+     * Subjects for these settings (programme + semester when chosen, else departments), minus the excluded ones.
+     *
+     * @param  array<string, mixed>  $settings
+     * @return array{students: array<int, list<int>>, sources: array<int, string>}
+     */
+    private function scoped(ExamCycle $cycle, array $settings): array
+    {
+        $found = $this->subjects($cycle, $settings['departments'] ?? [], $settings['programme'] ?? null, $settings['semester'] ?? null);
+        $found['students'] = array_diff_key($found['students'], array_flip($settings['excluded'] ?? []));
+
+        return $found;
+    }
+
+    /**
+     * Exams that already take students' time: other cycles of the term, and (when one programme and semester is being
+     * planned) this cycle's saved exams of other programmes and semesters.
+     *
+     * @param  list<array{starts_at: string, ends_at: string}>  $sessions
+     * @param  array<string, mixed>  $settings
+     * @param  list<int>  $planning  course ids being planned now
+     * @return list<array{date: string, session: int|null, starts_at: string, ends_at: string, students: list<int>, label: string}>
+     */
+    private function busy(ExamCycle $cycle, array $sessions, array $settings, array $planning): array
+    {
+        $others = $this->otherCycleExams($cycle, $sessions);
+
+        if (($settings['programme'] ?? null) === null) {
+            return $others;
+        }
+
+        $everyone = null;
+
+        foreach ($cycle->schedules()->with('course')->whereNotIn('course_id', $planning)->get() as $s) {
+            $everyone ??= $this->subjects($cycle)['students'];
+            $from = substr($s->starts_at, 0, 5);
+            $to = substr($s->ends_at, 0, 5);
+            $session = collect($sessions)->search(fn (array $x) => $x['starts_at'] < $to && $x['ends_at'] > $from);
+            $students = $everyone[$s->course_id] ?? [];
+
+            if ($students !== []) {
+                $others[] = ['date' => $s->exam_date->toDateString(), 'session' => $session === false ? null : (int) $session, 'starts_at' => $from, 'ends_at' => $to, 'students' => $students, 'label' => $cycle->name.' · '.$s->course->code];
+            }
+        }
+
+        return $others;
+    }
+
+    /**
      * Semester a batch is in during the cycle's term: two per academic year since admission (odd, then even).
      */
     public function semester(Batch $batch, ExamCycle $cycle): ?int
@@ -97,6 +204,28 @@ class ExamTimetableService
         $semester = ($year - $batch->admission_year) * 2 + ($cycle->term->type === TermType::Even ? 2 : 1);
 
         return $semester >= 1 && $semester <= (int) ($batch->programme->total_terms ?? 12) ? $semester : null;
+    }
+
+    /**
+     * The saved exams of one programme's semester in this cycle, for the official timetable.
+     *
+     * @return array{cycle: string, programme: string, semester: int, sessions: list<string>, rows: list<array{date: string, code: string, title: string, time: string}>}
+     */
+    public function official(ExamCycle $cycle, Programme $programme, int $semester): array
+    {
+        $curriculum = Curriculum::query()->where('programme_id', $programme->id)->where('status', CurriculumStatus::Approved)->orderByDesc('version')->first();
+        $courses = $curriculum === null ? [] : CurriculumCourse::query()->where('curriculum_id', $curriculum->id)->where('term_number', $semester)->pluck('course_id')->all();
+        $rows = $cycle->schedules()->with('course')->whereIn('course_id', $courses)->orderBy('exam_date')->orderBy('starts_at')->get()
+            ->map(fn (ExamSchedule $s) => [
+                'date' => $s->exam_date->toDateString(), 'code' => $s->course->code, 'title' => $s->course->title,
+                'time' => Carbon::parse($s->starts_at)->format('h:i A').' – '.Carbon::parse($s->ends_at)->format('h:i A'),
+            ])->values();
+
+        if ($rows->isEmpty()) {
+            throw new BusinessRuleException('No exams are saved for this programme and semester yet. Generate and approve the timetable first.', 'NO_SCHEDULE', 422);
+        }
+
+        return ['cycle' => $cycle->name, 'programme' => $programme->name, 'semester' => $semester, 'sessions' => $rows->pluck('time')->unique()->values()->all(), 'rows' => $rows->all()];
     }
 
     /**
@@ -157,25 +286,26 @@ class ExamTimetableService
      */
     public function draft(ExamCycle $cycle, array $settings): array
     {
-        ['students' => $students, 'sources' => $sources] = $this->subjects($cycle, $settings['departments']);
-        $students = array_diff_key($students, array_flip($settings['excluded']));
+        ['students' => $students, 'sources' => $sources] = $this->scoped($cycle, $settings);
 
         if ($students === []) {
-            throw new BusinessRuleException('No subjects found: no approved curriculum or registrations for these departments in this term.', 'NO_COURSES', 422);
+            throw new BusinessRuleException(($settings['programme'] ?? null) !== null
+                ? 'No subjects found for this semester: the programme needs an approved curriculum with subjects in this semester.'
+                : 'No subjects found: no approved curriculum or registrations for these departments in this term.', 'NO_COURSES', 422);
         }
 
-        $cycle->forceFill(['timetable_settings' => [...$settings, 'departments' => $settings['departments'], 'excluded' => $settings['excluded']]])->save();
+        $cycle->forceFill(['timetable_settings' => $settings])->save();
         $days = $this->days(Carbon::parse($settings['from']), Carbon::parse($settings['to']), $settings['sundays']);
         $fixed = [];
 
         if ($settings['keep_existing']) {
-            foreach ($cycle->schedules()->get() as $s) {
+            foreach ($cycle->schedules()->whereIn('course_id', array_keys($students))->get() as $s) {
                 $session = collect($settings['sessions'])->search(fn ($x) => $x['starts_at'] === substr($s->starts_at, 0, 5));
                 $fixed[$s->course_id] = ['date' => $s->exam_date->toDateString(), 'session' => $session === false ? 0 : (int) $session];
             }
         }
 
-        $others = $this->otherCycleExams($cycle, $settings['sessions']);
+        $others = $this->busy($cycle, $settings['sessions'], $settings, array_keys($students));
         $result = ExamTimetableGenerator::generate($students, $days, $settings['sessions'], $settings['gap_days'], $fixed, $others);
 
         return $this->present($cycle, $students, $sources, $result['placed'], $result['unplaced'], $settings, $days, $others);
@@ -190,11 +320,10 @@ class ExamTimetableService
      */
     public function check(ExamCycle $cycle, array $rows, array $settings): array
     {
-        ['students' => $students, 'sources' => $sources] = $this->subjects($cycle, $settings['departments']);
-        $students = array_diff_key($students, array_flip($settings['excluded']));
+        ['students' => $students, 'sources' => $sources] = $this->scoped($cycle, $settings);
         $placed = collect($rows)->mapWithKeys(fn (array $r) => [$r['course_id'] => ['date' => $r['date'], 'session' => $r['session']]])->all();
 
-        return $this->present($cycle, $students, $sources, $placed, array_values(array_diff(array_keys($students), array_keys($placed))), $settings, [], $this->otherCycleExams($cycle, $settings['sessions']));
+        return $this->present($cycle, $students, $sources, $placed, array_values(array_diff(array_keys($students), array_keys($placed))), $settings, [], $this->busy($cycle, $settings['sessions'], $settings, array_keys($students)));
     }
 
     /**
@@ -219,9 +348,11 @@ class ExamTimetableService
         }
 
         return DB::transaction(function () use ($cycle, $rows, $settings, $maxMarks): int {
-            // Replace the whole schedule at once, so a course moved into another's old slot is not seen as a clash.
+            // Replace the planned subjects at once, so a course moved into another's old slot is not seen as a clash.
+            // With one programme and semester chosen, the cycle's other exams stay.
+            $planned = ($settings['programme'] ?? null) === null ? null : [...array_keys($this->scoped($cycle, $settings)['students']), ...array_column($rows, 'course_id')];
             $marks = $cycle->schedules()->pluck('max_marks', 'course_id');
-            $cycle->schedules()->delete();
+            $cycle->schedules()->when($planned !== null, fn ($q) => $q->whereIn('course_id', $planned))->delete();
 
             foreach ($rows as $r) {
                 $session = $settings['sessions'][$r['session']] ?? $settings['sessions'][0];
