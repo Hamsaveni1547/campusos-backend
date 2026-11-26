@@ -4,6 +4,7 @@ use App\Modules\Academics\Http\Controllers\CourseController;
 use App\Modules\Academics\Http\Controllers\CurriculumController;
 use App\Modules\Academics\Http\Controllers\OfferingController;
 use App\Modules\Academics\Http\Controllers\RegistrationController;
+use App\Modules\Academics\Http\Controllers\SyllabusDocumentController;
 use App\Modules\Academics\Http\Controllers\TeachingController;
 use Illuminate\Support\Facades\Route;
 
@@ -12,6 +13,14 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
 
     // Catalogue and syllabus
     Route::apiResource('courses', CourseController::class);
+
+    // Official syllabus PDFs: upload, parse, review, save; students read their programme's
+    Route::get('syllabus-documents', [SyllabusDocumentController::class, 'index'])->name('syllabus-documents.index');
+    Route::post('syllabus-documents', [SyllabusDocumentController::class, 'store'])->middleware('throttle:10,1')->name('syllabus-documents.store');
+    Route::get('syllabus-documents/{syllabusDocument}', [SyllabusDocumentController::class, 'show'])->name('syllabus-documents.show');
+    Route::put('syllabus-documents/{syllabusDocument}', [SyllabusDocumentController::class, 'update'])->name('syllabus-documents.update');
+    Route::post('syllabus-documents/{syllabusDocument}/save', [SyllabusDocumentController::class, 'save'])->name('syllabus-documents.save');
+    Route::get('me/syllabus', [SyllabusDocumentController::class, 'mine'])->name('me.syllabus');
     Route::put('courses/{course}/syllabus', [CourseController::class, 'syllabus'])->name('courses.syllabus');
 
     // Curriculum versions

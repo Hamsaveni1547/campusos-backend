@@ -51,7 +51,7 @@ class AdmissionDocumentReader
     public function read(int $applicationId, int $documentId, int $userId): void
     {
         @set_time_limit(self::BUDGET + 30);
-        $document = ApplicationDocument::query()->with('file')->findOrFail($documentId);
+        $document = ApplicationDocument::query()->withoutGlobalScopes()->with('file')->findOrFail($documentId); // after the response: no institution context
 
         // Only a reading that was started and not finished yet (a job can run twice; never read twice).
         if ($document->ai_status !== 'reading') {
@@ -59,7 +59,7 @@ class AdmissionDocumentReader
         }
 
         try {
-            $result = $this->check->check(Application::query()->findOrFail($applicationId), $document, User::query()->findOrFail($userId), self::BUDGET);
+            $result = $this->check->check(Application::query()->withoutGlobalScopes()->findOrFail($applicationId), $document, User::query()->findOrFail($userId), self::BUDGET);
             $document->forceFill(['ai_status' => 'done', 'ai_result' => [...$result, 'checksum' => $document->file->checksum_sha256], 'ai_error' => null, 'ai_checked_at' => now()])->save();
         } catch (BusinessRuleException $e) {
             $document->forceFill(['ai_status' => 'failed', 'ai_error' => $e->getMessage(), 'ai_checked_at' => now()])->save();

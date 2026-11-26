@@ -2,13 +2,18 @@
 
 namespace App\Modules\Academics;
 
+use App\Modules\Academics\Models\SyllabusDocument;
+use App\Modules\Academics\Policies\SyllabusDocumentPolicy;
 use App\Shared\Settings\SettingsRegistry;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
 class AcademicsServiceProvider extends ServiceProvider
 {
     public function boot(SettingsRegistry $settings): void
     {
+        Gate::policy(SyllabusDocument::class, SyllabusDocumentPolicy::class);
+
         $settings->register('academics', 'Academics', [
             'max_weekly_hours' => [
                 'type' => 'int',
