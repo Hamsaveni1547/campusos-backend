@@ -9,6 +9,9 @@ namespace App\Modules\Exams\Support;
  */
 final class ExamTimetableGenerator
 {
+    /** Extra orders tried when a course does not fit. */
+    private const RETRIES = 30;
+
     /**
      * @param  array<int, list<int>>  $students  course id => student ids
      * @param  list<string>  $days  exam dates (Y-m-d) in order, holidays and Sundays already removed
@@ -59,25 +62,57 @@ final class ExamTimetableGenerator
         $order = array_keys($students);
         usort($order, fn (int $a, int $b) => [count($students[$b]), $clashes[$b] ?? 0, $a] <=> [count($students[$a]), $clashes[$a] ?? 0, $b]);
 
-        $unplaced = [];
+        // One try in a given order, on copies of what is already booked (kept exams and other cycles).
+        $attempt = function (array $order) use ($taken, $busy, $placed, $students, $days, $sessions, $gap): array {
+            $unplaced = [];
 
-        foreach ($order as $course) {
-            if (isset($placed[$course])) {
-                continue;
+            foreach ($order as $course) {
+                if (isset($placed[$course])) {
+                    continue;
+                }
+
+                $slot = self::firstFree($students[$course], count($days), count($sessions), $gap, $taken, $busy);
+
+                if ($slot === null) {
+                    $unplaced[] = $course;
+
+                    continue;
+                }
+
+                $placed[$course] = ['date' => $days[$slot[0]], 'session' => $slot[1]];
+
+                foreach ($students[$course] ?? [] as $student) {
+                    $taken[$student][] = $slot[0];
+                    $busy[$slot[0].'|'.$slot[1]][$student] = true;
+                }
             }
 
-            $slot = self::firstFree($students[$course], count($days), count($sessions), $gap, $taken, $busy);
+            return ['placed' => $placed, 'unplaced' => $unplaced];
+        };
 
-            if ($slot === null) {
-                $unplaced[] = $course;
+        // Greedy can miss a timetable that exists. When a course does not fit, try again with the unplaced courses
+        // first, then with shuffled orders (seeded, so the same input gives the same timetable); keep the best try.
+        $best = $attempt($order);
 
-                continue;
+        for ($try = 0; $best['unplaced'] !== [] && $try < self::RETRIES; $try++) {
+            if ($try === 0) {
+                $next = [...$best['unplaced'], ...array_diff($order, $best['unplaced'])];
+            } else {
+                mt_srand($try);
+                $next = $order;
+                shuffle($next);
             }
 
-            $book($course, $slot[0], $slot[1]);
+            $result = $attempt($next);
+
+            if (count($result['unplaced']) < count($best['unplaced'])) {
+                $best = $result;
+            }
         }
 
-        return ['placed' => $placed, 'unplaced' => $unplaced];
+        mt_srand();
+
+        return $best;
     }
 
     /**
