@@ -3,6 +3,7 @@
 namespace App\Modules\AI\Clients;
 
 use App\Modules\AI\Contracts\LanguageModel;
+use App\Modules\AI\Support\AiBudget;
 use App\Modules\AI\Support\AiUnavailable;
 use App\Modules\AI\Support\ModelReply;
 use Illuminate\Http\Client\ConnectionException;
@@ -84,7 +85,7 @@ class GroqClient implements LanguageModel
         }
 
         try {
-            $response = Http::withToken((string) $this->config['key'])->acceptJson()->timeout($this->timeout)->post($this->config['url'], $body);
+            $response = Http::withToken((string) $this->config['key'])->acceptJson()->timeout(AiBudget::seconds($this->timeout))->post($this->config['url'], $body);
         } catch (ConnectionException $e) {
             throw new AiUnavailable('Groq could not be reached.', 0, $e);
         }

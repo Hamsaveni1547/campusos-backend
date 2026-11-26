@@ -38,5 +38,8 @@ return [
         ],
     ],
 
-    'timeout' => (int) env('AI_TIMEOUT', 40),
+    // One provider call at most this long; all tries in one web request together at most `budget` (kept under
+    // PHP's max_execution_time, so a slow provider gives "AI is busy" instead of a crash).
+    'timeout' => (int) env('AI_TIMEOUT', 20),
+    'budget' => (int) env('AI_BUDGET', 25),
 ];

@@ -17,6 +17,10 @@ use Illuminate\Support\Carbon;
  * @property string|null $remarks
  * @property int|null $verified_by
  * @property Carbon|null $verified_at
+ * @property string|null $ai_status reading | done | failed (AI reading runs in the background)
+ * @property array<string, mixed>|null $ai_result the verdict, with the file checksum it was made for
+ * @property string|null $ai_error why the last reading failed
+ * @property Carbon|null $ai_checked_at when the reading started or last finished
  * @property-read StoredFile $file
  */
 #[Fillable(['application_id', 'document_type', 'file_id', 'status', 'remarks', 'verified_by', 'verified_at'])]
@@ -28,7 +32,7 @@ class ApplicationDocument extends TenantModel
 
     protected function casts(): array
     {
-        return ['status' => DocumentStatus::class, 'verified_at' => 'datetime'];
+        return ['status' => DocumentStatus::class, 'verified_at' => 'datetime', 'ai_result' => 'array', 'ai_checked_at' => 'datetime'];
     }
 
     /**

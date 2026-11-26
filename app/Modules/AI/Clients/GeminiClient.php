@@ -3,6 +3,7 @@
 namespace App\Modules\AI\Clients;
 
 use App\Modules\AI\Contracts\LanguageModel;
+use App\Modules\AI\Support\AiBudget;
 use App\Modules\AI\Support\AiUnavailable;
 use App\Modules\AI\Support\ModelReply;
 use Illuminate\Http\Client\ConnectionException;
@@ -104,7 +105,7 @@ class GeminiClient implements LanguageModel
         }
 
         try {
-            $response = Http::acceptJson()->timeout($this->timeout)->withHeaders(['x-goog-api-key' => (string) $this->config['key']])
+            $response = Http::acceptJson()->timeout(AiBudget::seconds($this->timeout))->withHeaders(['x-goog-api-key' => (string) $this->config['key']])
                 ->post(rtrim($this->config['url'], '/').'/'.$model.':generateContent', $body);
         } catch (ConnectionException $e) {
             throw new AiUnavailable('Gemini could not be reached.', 0, $e);

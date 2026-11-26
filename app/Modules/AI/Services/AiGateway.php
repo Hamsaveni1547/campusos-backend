@@ -5,6 +5,7 @@ namespace App\Modules\AI\Services;
 use App\Models\User;
 use App\Modules\AI\Contracts\LanguageModel;
 use App\Modules\AI\Models\AiRequest;
+use App\Modules\AI\Support\AiBudget;
 use App\Modules\AI\Support\AiUnavailable;
 use App\Modules\AI\Support\ModelReply;
 use App\Shared\Exceptions\BusinessRuleException;
@@ -39,8 +40,9 @@ class AiGateway
      * Background jobs pass no user: they are logged but not counted against anyone's daily limit.
      *
      * @param  callable(LanguageModel): ModelReply  $call
+     * @param  int|null  $budget  seconds for all provider tries together (default ai.budget; background jobs pass more)
      */
-    public function run(string $feature, ?User $user, callable $call): ModelReply
+    public function run(string $feature, ?User $user, callable $call, ?int $budget = null): ModelReply
     {
         if (! $this->enabled($feature)) {
             throw new BusinessRuleException('This AI feature is switched off.', 'AI_DISABLED', 404);
@@ -60,15 +62,18 @@ class AiGateway
         }
 
         $started = hrtime(true);
+        AiBudget::start($budget ?? (int) config('ai.budget', 25));
 
         try {
             $reply = $call($this->model);
         } catch (AiUnavailable $e) {
+            AiBudget::clear();
             $this->log($feature, $user, null, $this->ms($started), 'failed', $e->getMessage());
 
             throw new BusinessRuleException('AI is busy right now. Please try again in a moment.', 'AI_UNAVAILABLE', 503);
         }
 
+        AiBudget::clear();
         $this->log($feature, $user, $reply, $this->ms($started), 'ok');
 
         return $reply;

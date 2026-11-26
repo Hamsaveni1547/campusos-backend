@@ -42,7 +42,7 @@ class AdmissionDocumentCheck
     /**
      * @return array<string, mixed>
      */
-    public function check(Application $application, ApplicationDocument $document, User $user): array
+    public function check(Application $application, ApplicationDocument $document, User $user, ?int $budget = null): array
     {
         $file = $document->file;
 
@@ -55,7 +55,7 @@ class AdmissionDocumentCheck
         }
 
         $read = Cache::get($key = 'ai-doc:'.$document->id.':'.$file->checksum_sha256) ?? tap(
-            $this->read($file->mime_type, (string) Storage::disk($file->disk)->get($file->path), $user),
+            $this->read($file->mime_type, (string) Storage::disk($file->disk)->get($file->path), $user, $budget),
             fn (array $r) => Cache::put($key, $r, now()->addDays(7)),
         );
 
@@ -132,7 +132,7 @@ class AdmissionDocumentCheck
     /**
      * @return array<string, mixed>
      */
-    private function read(string $mime, string $contents, User $user): array
+    private function read(string $mime, string $contents, User $user, ?int $budget = null): array
     {
         $instruction = 'This is a document uploaded with a college admission application in India. First decide what kind of document it is from its title, issuer and layout '
             .'(sslc_marks_card = 10th / SSLC / Class X marks card; puc_marks_card = 12th / PUC / Class XII marks card; degree_marks_card = university semester or degree marks card; '
@@ -155,7 +155,7 @@ class AdmissionDocumentCheck
                 'notes' => ['type' => 'string', 'description' => 'One sentence: anything a verifier should notice (blur, cut-off, signs of editing)'],
             ],
             'required' => ['kind', 'confidence', 'legible', 'notes'],
-        ]))->json;
+        ]), $budget)->json;
     }
 
     /**

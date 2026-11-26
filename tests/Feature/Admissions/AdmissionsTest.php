@@ -193,22 +193,53 @@ class AdmissionsTest extends TestCase
         $document = $this->api('GET', 'applications/'.$id, $admin)->json('data.documents.0.id');
 
         Http::fake(['https://generativelanguage.googleapis.com/*' => Http::response(['candidates' => [['content' => ['parts' => [['text' => json_encode([
-            'kind' => 'marks_card', 'legible' => true, 'name' => 'RAO ANANYA', 'date_of_birth' => '2008-05-14', 'board' => 'Department of Pre-University Education, Karnataka',
+            'kind' => 'puc_marks_card', 'confidence' => 0.93, 'legible' => true, 'name' => 'RAO ANANYA', 'date_of_birth' => '2008-05-14', 'board' => 'Department of Pre-University Education, Karnataka',
             'year_of_passing' => 2026, 'percentage' => 78.2, 'register_number' => '123456', 'notes' => 'Clear scan.',
         ])]]]]]])]);
 
-        $result = $this->api('POST', 'ai/applications/'.$id.'/documents/'.$document.'/read', $admin)->assertOk()
-            ->assertJsonPath('data.kind', 'marks_card')->assertJsonPath('data.mismatches', 1)->json('data.fields');
+        // The click answers at once; the reading runs after the response, then the state is polled.
+        $read = 'ai/applications/'.$id.'/documents/'.$document.'/read';
+        $this->api('POST', $read, $admin)->assertStatus(202)->assertJsonPath('data.status', 'reading');
+        $result = $this->api('GET', $read, $admin)->assertOk()->assertJsonPath('data.status', 'done')
+            ->assertJsonPath('data.result.kind', 'puc_marks_card')->assertJsonPath('data.result.mismatches', 1)->json('data.result.fields');
         $match = collect($result)->pluck('match', 'field')->all();
         $this->assertSame(['name' => true, 'date_of_birth' => true, 'board' => true, 'year_of_passing' => true, 'percentage' => false, 'register_number' => null], $match);
 
         Http::assertSent(fn (Request $r) => isset($r['contents'][0]['parts'][0]['inline_data']) && $r['contents'][0]['parts'][0]['inline_data']['mime_type'] === 'application/pdf');
 
         // Read once per file: the second call uses the saved reading.
-        $this->api('POST', 'ai/applications/'.$id.'/documents/'.$document.'/read', $admin)->assertOk();
+        $this->api('POST', $read, $admin)->assertOk()->assertJsonPath('data.status', 'done');
         Http::assertSentCount(1);
 
         $this->api('POST', 'ai/applications/'.$id.'/documents/'.$document.'/read', $applicant)->assertForbidden();
+    }
+
+    public function test_a_busy_ai_never_breaks_the_review_and_is_not_retried_for_a_minute(): void
+    {
+        config(['ai.provider' => 'gemini', 'ai.fallback' => 'none', 'ai.providers.gemini.key' => 'g']);
+        ['institution' => $institution, 'admin' => $admin, 'cet' => $cet] = $this->openCycle();
+        $applicant = $this->member($institution, ['applicant'], ['name' => 'Ananya Rao']);
+        $id = $this->submittedApplication($applicant, $cet);
+        $document = $this->api('GET', 'applications/'.$id, $admin)->json('data.documents.0.id');
+        Http::fake(['https://generativelanguage.googleapis.com/*' => Http::response(['error' => ['message' => 'overloaded']], 503)]);
+        $read = 'ai/applications/'.$id.'/documents/'.$document.'/read';
+
+        $this->api('POST', $read, $admin)->assertStatus(202);
+        $state = $this->api('GET', $read, $admin)->assertOk()->assertJsonPath('data.status', 'failed')->json('data');
+        $this->assertGreaterThan(0, $state['retry_after']);
+        $this->assertStringContainsString('try again in', $state['message']);
+
+        // Within the minute: the same failure is returned, the busy AI is not called again.
+        $calls = count(Http::recorded());
+        $this->api('POST', $read, $admin)->assertOk()->assertJsonPath('data.status', 'failed');
+        $this->assertCount($calls, Http::recorded());
+
+        // Reviewing the document still works.
+        $this->api('POST', 'applications/'.$id.'/documents/'.$document.'/review', $admin, ['verified' => true])->assertOk();
+
+        $this->travel(61)->seconds();
+        $this->api('POST', $read, $admin)->assertStatus(202);
+        $this->assertGreaterThan($calls, count(Http::recorded()), 'after the minute it reads again');
     }
 
     public function test_low_marks_are_ineligible_and_corrections_reopen_the_form(): void

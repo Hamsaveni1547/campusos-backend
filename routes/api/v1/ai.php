@@ -32,6 +32,8 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready', 'thro
     // Admissions: read a document and compare it with the form
     Route::post('applications/{application}/documents/{document}/read', [AiDocumentController::class, 'readApplicationDocument'])->name('applications.documents.read');
     Route::post('me/applications/{application}/documents/{document}/check', [AiDocumentController::class, 'checkMyDocument'])->middleware('throttle:10,1')->name('me.applications.documents.check');
+    Route::get('applications/{application}/documents/{document}/read', [AiDocumentController::class, 'applicationDocumentState'])->name('applications.documents.state');
+    Route::get('me/applications/{application}/documents/{document}/check', [AiDocumentController::class, 'myDocumentState'])->name('me.applications.documents.state');
 
     // Sentiment and topics across comments and complaints
     Route::get('insights/text', [TextInsightsController::class, 'index'])->name('insights.text');
