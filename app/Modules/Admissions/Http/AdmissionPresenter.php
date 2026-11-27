@@ -30,6 +30,8 @@ final class AdmissionPresenter
             'application_fee' => (float) $cycle->application_fee,
             'offer_valid_days' => $cycle->offer_valid_days,
             'required_documents' => $cycle->requiredDocuments(),
+            'other_documents' => $cycle->otherDocuments(),
+            'qualifications' => $cycle->qualifications(),
             'instructions' => $cycle->instructions,
             'applications_count' => $cycle->applications_count ?? null,
         ];
@@ -93,6 +95,7 @@ final class AdmissionPresenter
                 'fee_amount' => $application->fee_amount !== null ? (float) $application->fee_amount : null,
                 'fee_reference' => $application->fee_reference,
                 'required_documents' => $application->cycle->requiredDocuments(),
+                'qualifications' => $application->cycle->qualifications(),
                 'documents' => $application->documents->map(fn (ApplicationDocument $document): array => self::document($document))->values()->all(),
                 'history' => $application->history->map(fn (ApplicationStatusHistory $entry): array => [
                     'from' => $entry->from_status?->value,

@@ -11,6 +11,7 @@ use App\Modules\Admissions\Models\AdmissionCycle;
 use App\Modules\Admissions\Models\AdmissionSeat;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Services\AdmissionService;
+use App\Modules\Admissions\Support\Qualifications;
 use App\Modules\Institution\Models\Institution;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Files\StoredFile;
@@ -222,6 +223,14 @@ class MyApplicationController extends Controller
             'academic.percentage' => ['sometimes', 'numeric', 'min:0', 'max:100'],
             'academic.board' => ['sometimes', 'nullable', 'string', 'max:150'],
             'academic.year_of_passing' => ['sometimes', 'nullable', 'integer', 'min:1980', 'max:'.(now()->year + 1)],
+            'academic.education' => ['sometimes', 'array'],
+            'academic.education.*' => ['array'],
+            'academic.education.*.board' => ['nullable', 'string', 'max:150'],
+            'academic.education.*.institution' => ['nullable', 'string', 'max:200'],
+            'academic.education.*.register_number' => ['nullable', 'string', 'max:40'],
+            'academic.education.*.year_of_passing' => ['nullable', 'integer', 'min:1970', 'max:'.(now()->year + 1)],
+            'academic.education.*.score_type' => ['nullable', 'in:'.implode(',', Qualifications::SCORE_TYPES)],
+            'academic.education.*.score' => ['nullable', 'string', 'max:10'],
             'academic.*' => ['nullable'],
             'entrance' => ['sometimes', 'array'],
             'entrance.exam' => ['sometimes', 'nullable', 'string', 'max:50'],

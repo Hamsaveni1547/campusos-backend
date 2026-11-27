@@ -35,7 +35,12 @@ class AdmissionsSeeder extends CampusSeeder
             'closes_on' => now()->addDays(30)->toDateString(),
             'application_fee' => 750,
             'offer_valid_days' => 7,
-            'required_documents' => [],
+            'required_documents' => ['transfer_certificate', 'aadhaar'],
+            'qualifications' => [
+                ['level' => 'sslc', 'required' => true, 'fields' => ['board', 'institution', 'register_number', 'year_of_passing', 'score']],
+                ['level' => 'puc', 'required' => true, 'fields' => ['board', 'institution', 'register_number', 'year_of_passing', 'score']],
+                ['level' => 'degree', 'required' => false, 'fields' => ['board', 'institution', 'register_number', 'year_of_passing', 'score']],
+            ],
             'instructions' => 'Lateral entry (diploma holders) to BE 3rd semester and remaining PG seats. Bring original marks cards for verification.',
         ]);
 

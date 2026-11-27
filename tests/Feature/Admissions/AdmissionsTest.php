@@ -82,6 +82,39 @@ class AdmissionsTest extends TestCase
         $this->api('POST', 'applications/'.$application.'/documents/'.$document.'/review', $staff, ['verified' => true])->assertOk();
     }
 
+    public function test_previous_qualifications_are_configured_entered_and_their_marks_cards_required(): void
+    {
+        ['institution' => $institution, 'admin' => $admin, 'cycle' => $cycle, 'cet' => $cet] = $this->openCycle();
+        $all = ['board', 'institution', 'register_number', 'year_of_passing', 'score'];
+        $this->api('PUT', 'admission-cycles/'.$cycle['id'], $admin, ['qualifications' => [['level' => 'puc', 'required' => true, 'fields' => $all], ['level' => 'sslc', 'required' => true, 'fields' => $all], ['level' => 'degree', 'required' => false, 'fields' => ['board']]]])
+            ->assertOk()
+            ->assertJsonPath('data.qualifications.0.level', 'sslc')->assertJsonPath('data.qualifications.0.document_label', 'SSLC marks card')
+            ->assertJsonPath('data.required_documents', ['sslc_marks_card', 'puc_marks_card', 'marks_card'])
+            ->assertJsonPath('data.other_documents', ['marks_card']);
+        $this->api('PUT', 'admission-cycles/'.$cycle['id'], $admin, ['qualifications' => [['level' => 'phd', 'required' => true, 'fields' => []]]])->assertUnprocessable();
+
+        $applicant = $this->member($institution, ['applicant']);
+        $sslc = ['board' => 'KSEEB', 'institution' => 'Sri Vidya High School', 'register_number' => '2019 12345', 'year_of_passing' => 2022, 'score_type' => 'percentage', 'score' => '91.2'];
+        $id = $this->api('POST', 'me/applications', $applicant, [
+            'seat_id' => $cet, 'category' => 'GM', 'personal' => ['full_name' => $applicant->name, 'date_of_birth' => '2008-05-14', 'gender' => 'female'],
+            'academic' => ['education' => ['sslc' => $sslc, 'puc' => ['board' => 'Karnataka PUC', 'year_of_passing' => 2024, 'score_type' => 'percentage', 'score' => '84.5']]],
+        ])->assertCreated()->assertJsonPath('data.qualifying_percentage', 84.5)->assertJsonPath('data.qualifications.1.label', 'PUC / 12th')->json('data.id');
+
+        // PUC is missing its school and register number; the optional degree is not asked for.
+        $this->api('POST', 'me/applications/'.$id.'/submit', $applicant)->assertStatus(422)->assertJsonPath('code', 'APPLICATION_INCOMPLETE')
+            ->assertJsonPath('message', 'Complete your previous education details: PUC / 12th: school / college, register number.');
+
+        $puc = ['board' => 'Karnataka PUC', 'institution' => 'Vidya PU College', 'register_number' => 'PU-778812', 'year_of_passing' => 2024, 'score_type' => 'percentage', 'score' => '84.5'];
+        $this->api('PUT', 'me/applications/'.$id, $applicant, ['academic' => ['education' => ['sslc' => $sslc, 'puc' => $puc]]])->assertOk();
+        $this->api('POST', 'me/applications/'.$id.'/submit', $applicant)->assertStatus(422)->assertJsonPath('code', 'DOCUMENTS_MISSING')->assertJsonPath('context.missing', ['sslc_marks_card', 'puc_marks_card', 'marks_card']);
+
+        foreach (['sslc_marks_card', 'puc_marks_card', 'marks_card'] as $type) {
+            $file = $this->api('POST', 'files', $applicant, ['file' => UploadedFile::fake()->create($type.'.pdf', 80, 'application/pdf'), 'purpose' => 'document'])->json('data.id');
+            $this->api('POST', 'me/applications/'.$id.'/documents', $applicant, ['document_type' => $type, 'file_id' => $file])->assertOk();
+        }
+        $this->api('POST', 'me/applications/'.$id.'/submit', $applicant)->assertOk()->assertJsonPath('data.status', 'submitted')->assertJsonPath('data.academic.education.puc.register_number', 'PU-778812');
+    }
+
     public function test_full_cet_admission_from_application_to_student(): void
     {
         Notification::fake();

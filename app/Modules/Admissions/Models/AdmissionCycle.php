@@ -3,6 +3,7 @@
 namespace App\Modules\Admissions\Models;
 
 use App\Modules\Admissions\Enums\CycleStatus;
+use App\Modules\Admissions\Support\Qualifications;
 use App\Modules\Institution\Models\AcademicYear;
 use App\Shared\Models\TenantModel;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -20,11 +21,12 @@ use Illuminate\Support\Carbon;
  * @property Carbon $closes_on
  * @property string $application_fee
  * @property int $offer_valid_days
- * @property list<string>|null $required_documents
+ * @property list<string>|null $required_documents documents besides the qualifications' marks cards
+ * @property list<array{level: string, required: bool, fields: list<string>}>|null $qualifications
  * @property string|null $instructions
  * @property-read AcademicYear $academicYear
  */
-#[Fillable(['academic_year_id', 'name', 'status', 'opens_on', 'closes_on', 'application_fee', 'offer_valid_days', 'required_documents', 'instructions'])]
+#[Fillable(['academic_year_id', 'name', 'status', 'opens_on', 'closes_on', 'application_fee', 'offer_valid_days', 'required_documents', 'qualifications', 'instructions'])]
 class AdmissionCycle extends TenantModel
 {
     protected string $auditLog = 'admissions';
@@ -40,6 +42,7 @@ class AdmissionCycle extends TenantModel
             'application_fee' => 'decimal:2',
             'offer_valid_days' => 'integer',
             'required_documents' => 'array',
+            'qualifications' => 'array',
         ];
     }
 
@@ -52,11 +55,33 @@ class AdmissionCycle extends TenantModel
     }
 
     /**
+     * Every document an applicant must upload: the marks card of each required qualification, then the others.
+     *
      * @return list<string>
      */
     public function requiredDocuments(): array
     {
+        return array_values(array_unique([...Qualifications::documents($this->qualifications()), ...$this->otherDocuments()]));
+    }
+
+    /**
+     * Documents the admin asked for besides the qualifications' marks cards.
+     *
+     * @return list<string>
+     */
+    public function otherDocuments(): array
+    {
         return $this->required_documents ?? [];
+    }
+
+    /**
+     * The previous qualifications asked for, with labels, mandatory fields and the marks card each needs.
+     *
+     * @return list<array{level: string, label: string, required: bool, fields: list<string>, document: string, document_label: string}>
+     */
+    public function qualifications(): array
+    {
+        return Qualifications::resolve($this->qualifications);
     }
 
     /**

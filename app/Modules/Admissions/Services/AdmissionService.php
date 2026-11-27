@@ -9,6 +9,7 @@ use App\Modules\Admissions\Models\AdmissionSeat;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Models\ApplicationDocument;
 use App\Modules\Admissions\Notifications\ApplicationStatusNotification;
+use App\Modules\Admissions\Support\Qualifications;
 use App\Modules\Students\Services\StudentService;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Files\StoredFile;
@@ -106,6 +107,13 @@ class AdmissionService
             if (empty($application->{$section})) {
                 throw new BusinessRuleException('Complete the '.$section.' details before submitting.', 'APPLICATION_INCOMPLETE', 422, ['section' => $section]);
             }
+        }
+
+        $education = (array) ($application->academic['education'] ?? []);
+        $incomplete = Qualifications::missing($application->cycle->qualifications(), $education);
+
+        if ($incomplete !== []) {
+            throw new BusinessRuleException('Complete your previous education details: '.implode('; ', $incomplete).'.', 'APPLICATION_INCOMPLETE', 422, ['section' => 'academic', 'missing' => $incomplete]);
         }
 
         if ($application->qualifying_percentage === null) {
@@ -391,6 +399,9 @@ class AdmissionService
 
         if (isset($data['academic']['percentage'])) {
             $form['qualifying_percentage'] = round((float) $data['academic']['percentage'], 2);
+        } elseif (isset($data['academic']['education']) && ($derived = Qualifications::qualifyingPercentage((array) $data['academic']['education'])) !== null) {
+            // No separate qualifying percentage: the highest qualification entered as a percentage.
+            $form['qualifying_percentage'] = $derived;
         }
 
         return $form;

@@ -8,6 +8,7 @@ use App\Modules\Admissions\Enums\Quota;
 use App\Modules\Admissions\Http\AdmissionPresenter;
 use App\Modules\Admissions\Models\AdmissionCycle;
 use App\Modules\Admissions\Models\AdmissionSeat;
+use App\Modules\Admissions\Support\Qualifications;
 use App\Modules\Institution\Enums\RecordStatus;
 use App\Modules\Institution\Models\AcademicYear;
 use App\Modules\Institution\Models\Programme;
@@ -178,6 +179,11 @@ class AdmissionCycleController extends Controller
             'offer_valid_days' => ['sometimes', 'integer', 'min:1', 'max:60'],
             'required_documents' => ['sometimes', 'array', 'max:20'],
             'required_documents.*' => ['string', 'max:50', 'regex:/^[a-z0-9_]+$/', 'distinct'],
+            'qualifications' => ['sometimes', 'nullable', 'array', 'max:'.count(Qualifications::LEVELS)],
+            'qualifications.*.level' => ['required', 'string', Rule::in(array_keys(Qualifications::LEVELS)), 'distinct'],
+            'qualifications.*.required' => ['required', 'boolean'],
+            'qualifications.*.fields' => ['present', 'array'],
+            'qualifications.*.fields.*' => ['string', Rule::in(array_keys(Qualifications::FIELDS))],
             'instructions' => ['sometimes', 'nullable', 'string', 'max:5000'],
         ];
     }

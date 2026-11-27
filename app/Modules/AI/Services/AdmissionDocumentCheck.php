@@ -5,6 +5,7 @@ namespace App\Modules\AI\Services;
 use App\Models\User;
 use App\Modules\Admissions\Models\Application;
 use App\Modules\Admissions\Models\ApplicationDocument;
+use App\Modules\Admissions\Support\Qualifications;
 use App\Shared\Exceptions\BusinessRuleException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
@@ -66,7 +67,7 @@ class AdmissionDocumentCheck
      * Decide from what was read: wrong document, unreadable, or checked field by field.
      *
      * @param  array<string, mixed>  $read
-     * @return array{document_type: string, expected_kind: string|null, kind: string, kind_label: string, confidence: float, status: string, message: string|null, legible: bool, notes: string, fields: list<array{field: string, label: string, typed: string|null, read: string|null, match: bool|null}>, mismatches: int}
+     * @return array{document_type: string, expected_kind: string|null, kind: string, kind_label: string, qualification: string|null, confidence: float, status: string, message: string|null, legible: bool, notes: string, fields: list<array{field: string, label: string, typed: string|null, read: string|null, match: bool|null}>, mismatches: int}
      */
     public function verdict(Application $application, string $documentType, array $read): array
     {
@@ -75,13 +76,14 @@ class AdmissionDocumentCheck
         $legible = (bool) ($read['legible'] ?? false);
         $wrong = $expected !== null && $legible && ! ($expected === 'marks_card' ? str_ends_with($kind, '_marks_card') : $kind === $expected);
         $asked = $expected === null ? null : ($expected === 'marks_card' ? 'marks card' : self::KINDS[$expected]);
-        $fields = $wrong || ! $legible ? [] : $this->compare($application, $read, self::group($kind));
+        $fields = $wrong || ! $legible ? [] : $this->compare($application, $read, self::group($kind), $kind);
 
         return [
             'document_type' => $documentType,
             'expected_kind' => $expected,
             'kind' => $kind,
             'kind_label' => self::KINDS[$kind],
+            'qualification' => ($level = Qualifications::levelForKind($kind)) !== null && isset(((array) ($application->academic['education'] ?? []))[$level]) ? Qualifications::LEVELS[$level]['label'] : null,
             'confidence' => round((float) ($read['confidence'] ?? 0), 2),
             'status' => $wrong ? 'wrong_document' : ($legible ? 'checked' : 'unreadable'),
             'message' => $wrong
@@ -138,7 +140,7 @@ class AdmissionDocumentCheck
             .'(sslc_marks_card = 10th / SSLC / Class X marks card; puc_marks_card = 12th / PUC / Class XII marks card; degree_marks_card = university semester or degree marks card; '
             .'aadhaar = UIDAI Aadhaar card; photo = only a photograph of a person; other = anything else, such as a letter, bill, receipt or resume). '
             .'Give your confidence in the kind from 0 to 1. Then read the fields exactly as printed. Use null for anything not present. Do not guess. '
-            .'Percentage: as printed, or total obtained ÷ maximum × 100 if both totals are printed. Dates as YYYY-MM-DD.';
+            .'Percentage: as printed, or total obtained ÷ maximum × 100 if both totals are printed. Also read the school or college name, the CGPA and the overall grade or class when printed. Dates as YYYY-MM-DD.';
 
         return (array) $this->ai->run('documents', $user, fn ($m) => $m->readDocument($instruction, $mime, $contents, [
             'type' => 'object',
@@ -152,6 +154,9 @@ class AdmissionDocumentCheck
                 'year_of_passing' => ['type' => 'integer', 'nullable' => true],
                 'percentage' => ['type' => 'number', 'nullable' => true],
                 'register_number' => ['type' => 'string', 'nullable' => true],
+                'institution' => ['type' => 'string', 'nullable' => true, 'description' => 'School or college name'],
+                'cgpa' => ['type' => 'number', 'nullable' => true, 'description' => 'CGPA or SGPA if printed'],
+                'grade' => ['type' => 'string', 'nullable' => true, 'description' => 'Overall grade or class if printed, e.g. A+, Distinction, First Class'],
                 'notes' => ['type' => 'string', 'description' => 'One sentence: anything a verifier should notice (blur, cut-off, signs of editing)'],
             ],
             'required' => ['kind', 'confidence', 'legible', 'notes'],
@@ -162,10 +167,25 @@ class AdmissionDocumentCheck
      * @param  array<string, mixed>  $read
      * @return list<array{field: string, label: string, typed: string|null, read: string|null, match: bool|null}>
      */
-    private function compare(Application $application, array $read, string $group): array
+    private function compare(Application $application, array $read, string $group, string $kind = 'other'): array
     {
         $personal = (array) $application->personal;
         $academic = (array) $application->academic;
+        $level = Qualifications::levelForKind($kind);
+        $entry = $level !== null ? (((array) ($academic['education'] ?? []))[$level] ?? null) : null;
+
+        // A marks card of a qualification the applicant entered: compare with that qualification's own details.
+        if ($group === 'marks_card' && is_array($entry)) {
+            return $this->rows([
+                ['name', 'Name', $personal['full_name'] ?? null, $read['name'] ?? null, fn ($a, $b) => $this->sameName($a, $b)],
+                ['date_of_birth', 'Date of birth', $personal['date_of_birth'] ?? null, $read['date_of_birth'] ?? null, fn ($a, $b) => substr($a, 0, 10) === substr($b, 0, 10)],
+                ['board', 'Board / university', $entry['board'] ?? null, $read['board'] ?? null, fn ($a, $b) => $this->sameBoard($a, $b)],
+                ['institution', 'School / college', $entry['institution'] ?? null, $read['institution'] ?? null, fn ($a, $b) => $this->sameName($a, $b)],
+                ['register_number', 'Register number', $entry['register_number'] ?? null, $read['register_number'] ?? null, fn ($a, $b) => $this->sameCode($a, $b)],
+                ['year_of_passing', 'Year of passing', $entry['year_of_passing'] ?? null, $read['year_of_passing'] ?? null, fn ($a, $b) => (int) $a === (int) $b],
+                $this->scoreRow((string) ($entry['score_type'] ?? 'percentage'), $entry['score'] ?? null, $read),
+            ]);
+        }
         $typedPercentage = $academic['percentage'] ?? $application->qualifying_percentage;
 
         $rows = [
@@ -177,15 +197,47 @@ class AdmissionDocumentCheck
             ['register_number', 'Register number', null, $read['register_number'] ?? null, null],
         ];
 
-        $rows = array_filter($rows, fn (array $row): bool => in_array($row[0], self::FIELDS[$group], true));
+        return $this->rows(array_filter($rows, fn (array $row): bool => in_array($row[0], self::FIELDS[$group], true)));
+    }
 
+    /**
+     * The marks row in the way the applicant entered them: percentage, CGPA or grade.
+     *
+     * @param  array<string, mixed>  $read
+     * @return array{0: string, 1: string, 2: mixed, 3: mixed, 4: callable}
+     */
+    private function scoreRow(string $type, mixed $typed, array $read): array
+    {
+        return match ($type) {
+            'cgpa' => ['score', 'CGPA', $typed, $read['cgpa'] ?? null, fn ($a, $b) => abs((float) $a - (float) $b) <= 0.05],
+            'grade' => ['score', 'Grade', $typed, $read['grade'] ?? null, fn ($a, $b) => $this->sameCode($a, $b)],
+            default => ['score', 'Percentage', $typed, $read['percentage'] ?? null, fn ($a, $b) => abs((float) $a - (float) $b) <= 0.5],
+        };
+    }
+
+    /**
+     * Register numbers and grades: the same letters and digits, ignoring spaces, dashes and case.
+     */
+    private function sameCode(string $a, string $b): bool
+    {
+        $clean = fn (string $s): string => (string) preg_replace('/[^a-z0-9+]/', '', mb_strtolower($s));
+
+        return $clean($a) !== '' && $clean($a) === $clean($b);
+    }
+
+    /**
+     * @param  iterable<array{0: string, 1: string, 2: mixed, 3: mixed, 4: callable|null}>  $rows
+     * @return list<array{field: string, label: string, typed: string|null, read: string|null, match: bool|null}>
+     */
+    private function rows(iterable $rows): array
+    {
         return array_values(array_map(function (array $row): array {
             [$field, $label, $typed, $read, $same] = $row;
             $typed = filled($typed) ? (string) $typed : null;
             $read = filled($read) ? (string) $read : null;
 
             return ['field' => $field, 'label' => $label, 'typed' => $typed, 'read' => $read, 'match' => $same === null || $typed === null || $read === null ? null : $same($typed, $read)];
-        }, $rows));
+        }, is_array($rows) ? $rows : iterator_to_array($rows)));
     }
 
     private function sameName(string $a, string $b): bool
