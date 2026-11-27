@@ -122,7 +122,8 @@ class AdmissionsTest extends TestCase
         $applicant = $this->member($institution, ['applicant']);
 
         $this->api('GET', 'admissions/cycles/open', $applicant)->assertOk()->assertJsonPath('data.0.seats.0.quota', 'cet');
-        $this->api('GET', 'admissions/options', $applicant)->assertOk()->assertJsonPath('data.quotas.0.label', 'CET / Government')->assertJsonPath('data.categories.0.value', 'GM');
+        $this->api('GET', 'admissions/options', $applicant)->assertOk()->assertJsonPath('data.quotas.0.label', 'CET / Government')->assertJsonPath('data.categories.0.value', 'GM')
+            ->assertJsonPath('data.qualification_levels.1.document_label', 'PUC marks card')->assertJsonPath('data.qualification_fields.2.value', 'register_number');
 
         $id = $this->submittedApplication($applicant, $cet);
         $this->api('PUT', 'me/applications/'.$id, $applicant, ['category' => 'SC'])->assertStatus(409)->assertJsonPath('code', 'APPLICATION_LOCKED');

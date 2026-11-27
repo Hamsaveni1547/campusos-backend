@@ -83,6 +83,10 @@ class MyApplicationController extends Controller
             'quotas' => collect(Quota::cases())->map(fn (Quota $quota): array => ['value' => $quota->value, 'label' => $quota->label(), 'needs_approval' => $quota->needsApproval()])->values(),
             'statuses' => collect(ApplicationStatus::cases())->map(fn (ApplicationStatus $status): array => ['value' => $status->value, 'label' => $status->label(), 'final' => $status->isFinal()])->values(),
             'categories' => collect((array) config('campusos.admissions.categories'))->map(fn (string $label, string $value): array => ['value' => $value, 'label' => $label])->values(),
+            // What an admission cycle can ask for as previous education, and the fields of each.
+            'qualification_levels' => collect(Qualifications::LEVELS)->map(fn (array $q, string $level): array => ['value' => $level, ...$q])->values(),
+            'qualification_fields' => collect(Qualifications::FIELDS)->map(fn (string $label, string $value): array => ['value' => $value, 'label' => $label])->values(),
+            'score_types' => [['value' => 'percentage', 'label' => 'Percentage'], ['value' => 'cgpa', 'label' => 'CGPA'], ['value' => 'grade', 'label' => 'Grade']],
         ]);
     }
 
