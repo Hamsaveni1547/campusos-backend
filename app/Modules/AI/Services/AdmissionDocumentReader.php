@@ -76,6 +76,14 @@ class AdmissionDocumentReader
     {
         $document->loadMissing('file');
         $fresh = ($document->ai_result['checksum'] ?? null) === $document->file?->checksum_sha256;
+        $result = null;
+
+        if ($document->ai_status === 'done' && $fresh) {
+            // Compare again with the form as it is now: the applicant may have entered or corrected details since.
+            $application = Application::query()->withoutGlobalScopes()->find($document->application_id);
+            $result = ($application !== null ? $this->check->recompare($application, $document, $document->ai_result) : null) ?? $document->ai_result;
+            unset($result['read'], $result['checksum']);
+        }
         $status = match (true) {
             $document->ai_status === 'done' && $fresh => 'done',
             $document->ai_status === 'reading' => 'reading',
@@ -88,7 +96,7 @@ class AdmissionDocumentReader
 
         return [
             'status' => $status,
-            'result' => $status === 'done' ? $document->ai_result : null,
+            'result' => $status === 'done' ? $result : null,
             'message' => $status === 'failed' ? ($document->ai_error ?? 'AI is busy right now.').($retry > 0 ? " You can try again in {$retry} s." : '') : null,
             'retry_after' => $retry,
         ];

@@ -245,6 +245,13 @@ class AdmissionsTest extends TestCase
         $this->api('POST', $read, $admin)->assertOk()->assertJsonPath('data.status', 'done');
         Http::assertSentCount(1);
 
+        // Details corrected after the reading are compared again when it is shown, without reading the document again.
+        $application = Application::query()->where('ulid', $id)->firstOrFail();
+        $application->forceFill(['academic' => [...$application->academic, 'percentage' => 78.2]])->save();
+        $again = $this->api('GET', $read, $admin)->assertOk()->assertJsonPath('data.result.mismatches', 0)->assertJsonMissingPath('data.result.read')->json('data.result.fields');
+        $this->assertTrue(collect($again)->firstWhere('field', 'percentage')['match']);
+        Http::assertSentCount(1);
+
         $this->api('POST', 'ai/applications/'.$id.'/documents/'.$document.'/read', $applicant)->assertForbidden();
     }
 

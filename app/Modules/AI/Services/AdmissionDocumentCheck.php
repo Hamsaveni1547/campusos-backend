@@ -55,12 +55,31 @@ class AdmissionDocumentCheck
             throw new BusinessRuleException('This file is too large for AI reading (8 MB at most).', 'DOCUMENT_TOO_LARGE', 422);
         }
 
-        $read = Cache::get($key = 'ai-doc:'.$document->id.':'.$file->checksum_sha256) ?? tap(
+        $read = Cache::get($key = self::cacheKey($document)) ?? tap(
             $this->read($file->mime_type, (string) Storage::disk($file->disk)->get($file->path), $user, $budget),
             fn (array $r) => Cache::put($key, $r, now()->addDays(7)),
         );
 
-        return $this->verdict($application, $document->document_type, $read);
+        return [...$this->verdict($application, $document->document_type, $read), 'read' => $read];
+    }
+
+    /**
+     * A finished reading compared again with the form as it is now, so details entered or corrected after the reading
+     * are matched without reading the document again. Null when what the AI read is no longer kept.
+     *
+     * @param  array<string, mixed>|null  $stored  the saved result (holds what was read)
+     * @return array<string, mixed>|null
+     */
+    public function recompare(Application $application, ApplicationDocument $document, ?array $stored): ?array
+    {
+        $read = $stored['read'] ?? Cache::get(self::cacheKey($document));
+
+        return is_array($read) ? $this->verdict($application, $document->document_type, $read) : null;
+    }
+
+    private static function cacheKey(ApplicationDocument $document): string
+    {
+        return 'ai-doc:'.$document->id.':'.$document->file->checksum_sha256;
     }
 
     /**
