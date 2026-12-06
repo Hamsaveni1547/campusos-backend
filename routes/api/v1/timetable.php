@@ -5,6 +5,7 @@ use App\Modules\Timetable\Http\Controllers\GeneratorController;
 use App\Modules\Timetable\Http\Controllers\ScheduleController;
 use App\Modules\Timetable\Http\Controllers\SlotTemplateController;
 use App\Modules\Timetable\Http\Controllers\TimetableController;
+use App\Modules\Timetable\Http\Controllers\TimetablePdfController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->group(function (): void {
@@ -15,6 +16,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
 
     Route::get('timetables', [TimetableController::class, 'index'])->name('timetables.index');
     Route::post('timetables', [TimetableController::class, 'store'])->name('timetables.store');
+    Route::get('timetables/pdf', [TimetablePdfController::class, 'pdf'])->name('timetables.pdf');
     Route::get('timetables/{timetable}', [TimetableController::class, 'show'])->name('timetables.show');
     Route::delete('timetables/{timetable}', [TimetableController::class, 'destroy'])->name('timetables.destroy');
     Route::post('timetables/{timetable}/entries', [TimetableController::class, 'storeEntry'])->name('timetables.entries.store');
@@ -26,6 +28,8 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     // Generator, availability, locking and utilisation
     Route::get('timetable-generations', [GeneratorController::class, 'index'])->name('timetable-generations.index');
     Route::post('timetable-generations', [GeneratorController::class, 'store'])->middleware('throttle:10,1')->name('timetable-generations.store');
+    Route::get('timetable-generations/preview', [GeneratorController::class, 'preview'])->name('timetable-generations.preview');
+    Route::get('timetable-generations/readiness', [GeneratorController::class, 'readiness'])->name('timetable-generations.readiness');
     Route::get('timetable-generations/{generation}', [GeneratorController::class, 'show'])->name('timetable-generations.show');
     Route::post('timetable-entries/{timetableEntry}/lock', [GeneratorController::class, 'lock'])->name('timetable-entries.lock');
     Route::get('employees/{employee}/availability', [GeneratorController::class, 'availability'])->name('employees.availability');

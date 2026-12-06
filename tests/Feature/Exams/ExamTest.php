@@ -80,9 +80,9 @@ class ExamTest extends TestCase
         return collect($this->api('GET', 'exam-cycles/'.$cycle.'/registrations', $admin)->assertOk()->json('data'))->mapWithKeys(fn (array $r) => [$r['student']['name'] => $r['script_code']])->all();
     }
 
-    private function runExam(User $admin, User $examiner, string $cycle, string $course, array $marks): void
+    private function runExam(User $admin, User $examiner, string $cycle, string $course, array $marks, int $weeksAhead = 1): void
     {
-        $schedule = $this->api('POST', 'exam-cycles/'.$cycle.'/schedules', $admin, ['course_id' => $course, 'exam_date' => now()->addWeek()->toDateString(), 'starts_at' => '10:00', 'ends_at' => '13:00', 'max_marks' => 60])->assertCreated()->json('data.id');
+        $schedule = $this->api('POST', 'exam-cycles/'.$cycle.'/schedules', $admin, ['course_id' => $course, 'exam_date' => now()->addWeeks($weeksAhead)->toDateString(), 'starts_at' => '10:00', 'ends_at' => '13:00', 'max_marks' => 60])->assertCreated()->json('data.id');
         $codes = $this->codes($admin, $cycle);
         $this->api('PUT', 'exam-schedules/'.$schedule.'/marks', $admin, ['marks' => collect($marks)->mapWithKeys(fn ($m, $name) => [$codes[$name] => $m === null ? ['attendance' => 'absent'] : ['attendance' => 'present', 'marks' => $m]])->all()])->assertOk();
         $this->api('POST', 'exam-cycles/'.$cycle.'/process', $admin)->assertOk()->assertJsonPath('data.status', 'results_processed');
@@ -153,7 +153,10 @@ class ExamTest extends TestCase
         $this->api('POST', 'exam-cycles/'.$supply.'/close-registration', $admin)->assertOk();
         $this->api('GET', 'me/hall-ticket/'.$supply, $bala)->assertOk()->assertJsonPath('data.exams.0.code', '21CS51');
 
-        $this->runExam($admin, $examiner, $supply, $course, ['Bala' => 50]);
+        // Bala's regular exam is in this slot, so the supplementary exam needs another day.
+        $this->api('POST', 'exam-cycles/'.$supply.'/schedules', $admin, ['course_id' => $course, 'exam_date' => now()->addWeek()->toDateString(), 'starts_at' => '10:00', 'ends_at' => '13:00', 'max_marks' => 60])
+            ->assertStatus(409)->assertJsonPath('code', 'SCHEDULE_CLASH')->assertJsonPath('context.cycle', 'Nov 2026');
+        $this->runExam($admin, $examiner, $supply, $course, ['Bala' => 50], weeksAhead: 2);
 
         // (10 + 50) / 100 = 60% → B+ (7 points), backlog cleared.
         $this->api('GET', 'me/results', $bala)->assertJsonPath('data.results.0.courses.0.grade', 'B+')->assertJsonPath('data.cgpa', 7)->assertJsonPath('data.backlogs', 0);

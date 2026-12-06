@@ -5,6 +5,7 @@ namespace App\Shared\Authorization;
 use App\Models\User;
 use App\Modules\HR\Models\Employee;
 use App\Modules\Identity\Models\RoleAssignment;
+use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Tenancy\CurrentInstitution;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -73,6 +74,19 @@ final class DepartmentScope
         $departments = self::for($user, $permissions);
 
         return $departments === null || in_array($departmentId, $departments, true);
+    }
+
+    /**
+     * Refuse (403 OUTSIDE_DEPARTMENT) when the record's department is outside the user's scope for the permission.
+     * Admins and college-wide roles pass; an HOD passes only for their own department.
+     *
+     * @param  string|list<string>  $permissions
+     */
+    public static function authorize(User $user, string|array $permissions, ?int $departmentId): void
+    {
+        if (! self::allows($user, $permissions, $departmentId)) {
+            throw new BusinessRuleException('This belongs to another department.', 'OUTSIDE_DEPARTMENT', 403);
+        }
     }
 
     /**

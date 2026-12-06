@@ -18,6 +18,8 @@ class AcademicsPermissions implements PermissionProvider
 
     public const AllocationsManage = 'academics.allocations.manage';
 
+    public const AllocationsOverride = 'academics.allocations.override';
+
     public const SyllabusTrack = 'academics.syllabus.track';
 
     public const MaterialsManage = 'academics.materials.manage';
@@ -37,7 +39,8 @@ class AcademicsPermissions implements PermissionProvider
             self::CurriculumManage => ['description' => 'Prepare curriculum versions and submit them for approval'],
             self::CurriculumApprove => ['description' => 'Approve or return curriculum versions'],
             self::OfferingsManage => ['description' => 'Offer courses in a term and assign sections'],
-            self::AllocationsManage => ['description' => 'Allocate faculty to classes'],
+            self::AllocationsManage => ['description' => 'Allocate faculty to classes, split students into sections and lab batches'],
+            self::AllocationsOverride => ['description' => 'Allow a teacher\'s workload to go over the weekly or daily limit (with a reason)', 'sensitive' => true],
             self::SyllabusTrack => ['description' => 'Mark syllabus topics covered for allocated classes'],
             self::MaterialsManage => ['description' => 'Share course materials with students of allocated classes'],
             self::RegistrationsApprove => ['description' => 'Review and approve student term registrations'],

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Timetable\Models;
 
+use App\Modules\Academics\Models\LabBatch;
 use App\Modules\Academics\Models\OfferingSection;
 use App\Modules\HR\Models\Employee;
 use App\Modules\Institution\Models\Room;
@@ -21,13 +22,15 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $component
  * @property bool $is_locked kept as is when the generator runs again
  * @property int|null $generation_id set when the generator placed it
+ * @property int|null $lab_batch_id set when only one lab batch of the section has this class (all batches share the period)
  * @property-read Timetable $timetable
  * @property-read TimeSlot $slot
  * @property-read OfferingSection $class
  * @property-read Employee|null $employee
  * @property-read Room|null $room
+ * @property-read LabBatch|null $labBatch
  */
-#[Fillable(['timetable_id', 'day_of_week', 'time_slot_id', 'offering_section_id', 'employee_id', 'room_id', 'component', 'is_locked', 'generation_id'])]
+#[Fillable(['timetable_id', 'day_of_week', 'time_slot_id', 'offering_section_id', 'employee_id', 'room_id', 'component', 'lab_batch_id', 'is_locked', 'generation_id'])]
 class TimetableEntry extends TenantModel
 {
     protected string $auditLog = 'timetable';
@@ -75,5 +78,13 @@ class TimetableEntry extends TenantModel
     public function room(): BelongsTo
     {
         return $this->belongsTo(Room::class);
+    }
+
+    /**
+     * @return BelongsTo<LabBatch, $this>
+     */
+    public function labBatch(): BelongsTo
+    {
+        return $this->belongsTo(LabBatch::class);
     }
 }

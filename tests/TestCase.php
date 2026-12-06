@@ -13,6 +13,8 @@ use App\Shared\Tenancy\CurrentInstitution;
 use Database\Factories\UserFactory;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
 abstract class TestCase extends BaseTestCase
@@ -112,6 +114,24 @@ abstract class TestCase extends BaseTestCase
 
         return $this->withHeaders(array_merge(['Authorization' => 'Bearer '.$token], $headers))
             ->json($method, '/api/v1/'.ltrim($uri, '/'), $data);
+    }
+
+    /**
+     * Register every active student of the sections (public ids) for the term (public id) in a semester, approved —
+     * what students and the office do before the term's timetable is generated.
+     *
+     * @param  list<string>  $sectionUlids
+     */
+    protected function registerForTerm(string $termUlid, array $sectionUlids, int $semester): void
+    {
+        $termId = DB::table('terms')->where('ulid', $termUlid)->value('id');
+
+        foreach (DB::table('students')->whereIn('section_id', DB::table('sections')->whereIn('ulid', $sectionUlids)->select('id'))->where('status', 'active')->get() as $student) {
+            DB::table('term_registrations')->insert([
+                'ulid' => (string) Str::ulid(), 'institution_id' => $student->institution_id, 'student_id' => $student->id, 'term_id' => $termId,
+                'section_id' => $student->section_id, 'term_number' => $semester, 'status' => 'approved', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
     }
 
     /**

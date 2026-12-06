@@ -152,6 +152,7 @@ enum SystemRole: string
                 'students.records.view',
                 'academics.catalogue.view',
                 'academics.curriculum.approve',
+                'academics.allocations.override',
                 'timetable.view',
                 'attendance.reports.view',
                 'assessment.reports.view',
@@ -194,6 +195,8 @@ enum SystemRole: string
                 'students.documents.verify',
                 'students.changes.approve',
                 'academics.catalogue.view',
+                // Own department only (DepartmentScope): add, edit and remove subjects, theory or lab.
+                'academics.courses.manage',
                 'academics.curriculum.manage',
                 'academics.offerings.manage',
                 'academics.allocations.manage',

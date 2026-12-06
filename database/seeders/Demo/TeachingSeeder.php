@@ -55,7 +55,7 @@ class TeachingSeeder extends CampusSeeder
                         foreach (OfferingSection::query()->where('course_offering_id', $offering->id)->get() as $class) {
                             $key = $batch->programme->department_id;
                             $teacher = $teachers[($next[$key] = ($next[$key] ?? -1) + 1) % $teachers->count()];
-                            $academics->allocate($class, $teacher, TeachingComponent::Theory, 3);
+                            $academics->allocate($class, $teacher, TeachingComponent::Theory, 3, $this->admin(), 'Demo data: round-robin allocation');
                         }
                     }
                 }

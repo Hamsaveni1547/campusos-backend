@@ -49,6 +49,7 @@ class CurriculumController extends Controller
     public function show(Curriculum $curriculum): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::View);
+        $this->inDepartment($curriculum->programme_id, [AcademicsPermissions::View, AcademicsPermissions::CurriculumManage]);
 
         return ApiResponse::data(AcademicsPresenter::curriculum($curriculum->load(self::RELATIONS), withEntries: true));
     }
@@ -66,6 +67,7 @@ class CurriculumController extends Controller
         ]);
 
         $programme = Programme::query()->where('ulid', $validated['programme_id'])->first() ?? throw new BusinessRuleException('Choose a programme.', 'PROGRAMME_INVALID', 422);
+        $this->inDepartment($programme->id, AcademicsPermissions::CurriculumManage);
         $copyFrom = isset($validated['copy_from']) ? Curriculum::query()->with('entries')->where('ulid', $validated['copy_from'])->firstOrFail() : null;
 
         $curriculum = $this->academics->createCurriculum($programme->id, trim($validated['regulation']), $copyFrom);
@@ -79,6 +81,7 @@ class CurriculumController extends Controller
     public function entries(Request $request, Curriculum $curriculum): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::CurriculumManage);
+        $this->inDepartment($curriculum->programme_id, AcademicsPermissions::CurriculumManage);
         $validated = $request->validate([
             'entries' => ['present', 'array', 'max:150'],
             'entries.*.course_id' => ['required', 'string', 'size:26', 'distinct'],
@@ -101,6 +104,7 @@ class CurriculumController extends Controller
     public function submit(Curriculum $curriculum): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::CurriculumManage);
+        $this->inDepartment($curriculum->programme_id, AcademicsPermissions::CurriculumManage);
         $this->academics->submitCurriculum($curriculum);
 
         return $this->show($curriculum);
@@ -124,6 +128,7 @@ class CurriculumController extends Controller
     public function destroy(Curriculum $curriculum): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::CurriculumManage);
+        $this->inDepartment($curriculum->programme_id, AcademicsPermissions::CurriculumManage);
 
         if (! $curriculum->status->isEditable()) {
             throw new BusinessRuleException('Only a draft can be deleted.', 'CURRICULUM_LOCKED', 409);
@@ -132,5 +137,17 @@ class CurriculumController extends Controller
         $curriculum->delete();
 
         return ApiResponse::message('Curriculum draft deleted.');
+    }
+
+    /**
+     * HODs work on their own department's programmes only.
+     *
+     * @param  string|list<string>  $permissions
+     */
+    private function inDepartment(int $programmeId, string|array $permissions): void
+    {
+        /** @var User $user */
+        $user = request()->user();
+        DepartmentScope::authorize($user, $permissions, Programme::query()->whereKey($programmeId)->value('department_id'));
     }
 }

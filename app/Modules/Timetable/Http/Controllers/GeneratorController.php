@@ -5,6 +5,7 @@ namespace App\Modules\Timetable\Http\Controllers;
 use App\Models\User;
 use App\Modules\HR\Models\Employee;
 use App\Modules\Institution\Models\Department;
+use App\Modules\Institution\Models\Programme;
 use App\Modules\Institution\Models\Room;
 use App\Modules\Institution\Models\Term;
 use App\Modules\Timetable\Authorization\TimetablePermissions as P;
@@ -12,6 +13,7 @@ use App\Modules\Timetable\Models\SlotTemplate;
 use App\Modules\Timetable\Models\TimeSlot;
 use App\Modules\Timetable\Models\TimetableEntry;
 use App\Modules\Timetable\Models\TimetableGeneration;
+use App\Modules\Timetable\Services\SemesterReadiness;
 use App\Modules\Timetable\Services\TimetableGenerator;
 use App\Shared\Authorization\DepartmentScope;
 use App\Shared\Exceptions\BusinessRuleException;
@@ -41,35 +43,105 @@ class GeneratorController extends Controller
     }
 
     /**
-     * Generate draft timetables: `term_id`, `department_id?` (HODs: their own), `slot_template_id?` (default template),
+     * Generate draft timetables: `term_id`, `programme_id?` + `semester?` (one programme's semester; the department
+     * follows from the programme), `department_id?` (HODs: their own), `slot_template_id?` (default template),
      * `overwrite` (replace unlocked periods of draft timetables, default true), `max_per_day` (teacher, default 5), `seed?`.
      */
     public function store(Request $request, TimetableGenerator $generator): JsonResponse
     {
         Gate::authorize(P::Manage);
         $v = $request->validate([
-            'term_id' => ['required', 'string', 'size:26'], 'department_id' => ['nullable', 'string', 'size:26'], 'slot_template_id' => ['nullable', 'string', 'size:26'],
+            ...$this->scopeRules(),
             'overwrite' => ['nullable', 'boolean'], 'max_per_day' => ['nullable', 'integer', 'min:2', 'max:8'], 'seed' => ['nullable', 'integer', 'min:1', 'max:999999'],
         ]);
+        [$term, $department, $programme, $template] = $this->scope($request, $v);
+
+        // A programme's semester is generated only when everything it needs is in place.
+        if ($programme !== null && isset($v['semester'])) {
+            $readiness = app(SemesterReadiness::class)->check($term, $programme, (int) $v['semester'], $template);
+
+            if (! $readiness['ready']) {
+                throw new BusinessRuleException("Complete the {$readiness['errors']} missing item(s) before generating.", 'NOT_READY', 422, ['readiness' => $readiness]);
+            }
+        }
+
+        $generation = $generator->generate($term, $template, $department?->id, [
+            'overwrite' => $v['overwrite'] ?? true, 'max_per_day' => $v['max_per_day'] ?? 5, 'seed' => $v['seed'] ?? null,
+            'programme_id' => $programme?->id, 'semester' => isset($v['semester']) ? (int) $v['semester'] : null,
+        ], $this->user($request));
+
+        return ApiResponse::data($this->present($generation->load('term', 'department')), 201);
+    }
+
+    /**
+     * What a generation would use, without changing anything: the sections of the programme's semester with their
+     * classes, teachers and lab batches, rooms, teaching weeks in the term, and warnings (teachers over their limits,
+     * syllabus that cannot be finished in the term).
+     */
+    public function preview(Request $request, TimetableGenerator $generator): JsonResponse
+    {
+        Gate::authorize(P::Manage);
+        $v = $request->validate($this->scopeRules());
+        [$term, $department, $programme, $template] = $this->scope($request, $v);
+
+        return ApiResponse::data($generator->preview($term, $template, $department?->id, $programme?->id, isset($v['semester']) ? (int) $v['semester'] : null));
+    }
+
+    /**
+     * Whether a programme's semester can be generated: `term_id`, `programme_id`, `semester`, `slot_template_id?`.
+     * Returns `ready` and checks (students, subjects, faculty allocation, configuration) with errors and warnings.
+     */
+    public function readiness(Request $request, SemesterReadiness $readiness): JsonResponse
+    {
+        Gate::authorize(P::Manage);
+        $v = $request->validate([...$this->scopeRules(), 'programme_id' => ['required', 'string', 'size:26'], 'semester' => ['required', 'integer', 'min:1', 'max:12']]);
+        [$term, , $programme, $template] = $this->scope($request, $v);
+
+        return ApiResponse::data($readiness->check($term, $programme, (int) $v['semester'], $template));
+    }
+
+    /**
+     * @return array<string, list<string>>
+     */
+    private function scopeRules(): array
+    {
+        return [
+            'term_id' => ['required', 'string', 'size:26'], 'department_id' => ['nullable', 'string', 'size:26'], 'slot_template_id' => ['nullable', 'string', 'size:26'],
+            'programme_id' => ['nullable', 'required_with:semester', 'string', 'size:26'], 'semester' => ['nullable', 'integer', 'min:1', 'max:21'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $v
+     * @return array{0: Term, 1: Department|null, 2: Programme|null, 3: SlotTemplate}
+     */
+    private function scope(Request $request, array $v): array
+    {
         $term = Term::query()->where('ulid', $v['term_id'])->firstOrFail();
-        $department = isset($v['department_id']) ? Department::query()->where('ulid', $v['department_id'])->firstOrFail() : null;
+        $programme = isset($v['programme_id']) ? Programme::query()->where('ulid', $v['programme_id'])->firstOrFail() : null;
+        $department = $programme !== null ? Department::query()->findOrFail($programme->department_id)
+            : (isset($v['department_id']) ? Department::query()->where('ulid', $v['department_id'])->firstOrFail() : null);
         $departments = DepartmentScope::for($this->user($request), P::Manage);
 
         if ($departments !== null && ($department === null || ! in_array($department->id, $departments, true))) {
             throw new BusinessRuleException('Choose your own department.', 'DEPARTMENT_REQUIRED', 403);
         }
 
+        // The department's own default periods, else the college's; a chosen template must be the college's or this department's.
         $template = isset($v['slot_template_id']) ? SlotTemplate::query()->where('ulid', $v['slot_template_id'])->firstOrFail()
-            : (SlotTemplate::query()->where('is_default', true)->first() ?? throw new BusinessRuleException('Set up a default period template first.', 'NO_TEMPLATE', 422));
+            : (SlotTemplate::defaultFor($department?->id) ?? throw new BusinessRuleException('Set up a default period template first.', 'NO_TEMPLATE', 422));
 
-        $generation = $generator->generate($term, $template, $department?->id, ['overwrite' => $v['overwrite'] ?? true, 'max_per_day' => $v['max_per_day'] ?? 5, 'seed' => $v['seed'] ?? null], $this->user($request));
+        if ($template->department_id !== null && $template->department_id !== $department?->id) {
+            throw new BusinessRuleException('These periods belong to another department.', 'OUTSIDE_DEPARTMENT', 403);
+        }
 
-        return ApiResponse::data($this->present($generation->load('term', 'department')), 201);
+        return [$term, $department, $programme, $template];
     }
 
-    public function show(TimetableGeneration $generation): JsonResponse
+    public function show(Request $request, TimetableGeneration $generation): JsonResponse
     {
         Gate::authorize(P::Manage);
+        DepartmentScope::authorize($this->user($request), P::Manage, $generation->department_id);
 
         return ApiResponse::data($this->present($generation->load('term', 'department')));
     }
@@ -80,6 +152,7 @@ class GeneratorController extends Controller
     public function lock(Request $request, TimetableEntry $timetableEntry): JsonResponse
     {
         Gate::authorize(P::Manage);
+        DepartmentScope::authorize($this->user($request), P::Manage, $timetableEntry->timetable()->with('section.batch.programme')->firstOrFail()->section->batch->programme->department_id);
         $locked = (bool) $request->validate(['locked' => ['required', 'boolean']])['locked'];
         $timetableEntry->forceFill(['is_locked' => $locked])->save();
 
@@ -92,7 +165,7 @@ class GeneratorController extends Controller
     public function availability(Request $request, Employee $employee): JsonResponse
     {
         $this->authorizeAvailability($request, $employee);
-        $template = SlotTemplate::query()->with('slots')->where('is_default', true)->firstOrFail();
+        $template = SlotTemplate::defaultFor($employee->department_id)?->load('slots') ?? abort(404, 'Set up a default period template first.');
         $slots = $template->slots->sortBy('position')->values();
 
         return ApiResponse::data([
@@ -133,7 +206,14 @@ class GeneratorController extends Controller
         $v = $request->validate(['term_id' => ['required', 'string', 'size:26'], 'type' => ['required', 'in:teacher,room'], 'department_id' => ['nullable', 'string', 'size:26']]);
         $term = Term::query()->where('ulid', $v['term_id'])->firstOrFail();
         $departmentId = isset($v['department_id']) ? Department::query()->where('ulid', $v['department_id'])->value('id') : null;
-        $template = SlotTemplate::query()->with('slots')->where('is_default', true)->first();
+        // HODs see their own department's teachers and rooms.
+        $departments = DepartmentScope::for($this->user($request), [P::View, P::Manage], homeDepartment: true);
+
+        if ($departments !== null) {
+            $departmentId = $departmentId !== null && in_array($departmentId, $departments, true) ? $departmentId : $departments[0] ?? 0;
+        }
+
+        $template = SlotTemplate::defaultFor($departmentId)?->load('slots');
         $capacity = $template === null ? 0 : count($template->working_days) * $template->slots->where('is_break', false)->count();
         $column = $v['type'] === 'teacher' ? 'employee_id' : 'room_id';
         $used = TimetableEntry::query()->whereNotNull($column)->whereHas('timetable', fn ($q) => $q->where('term_id', $term->id))->selectRaw("{$column} as id, count(*) as total")->groupBy($column)->pluck('total', 'id');
@@ -152,6 +232,10 @@ class GeneratorController extends Controller
     {
         $user = $this->user($request);
         abort_unless($employee->user_id === $user->id || $user->can(P::Manage), 403);
+
+        if ($employee->user_id !== $user->id) {
+            DepartmentScope::authorize($user, P::Manage, $employee->department_id);
+        }
     }
 
     /**

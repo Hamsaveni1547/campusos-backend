@@ -40,7 +40,7 @@ All routes are under `/api/v1` with a bearer token and `X-Institution`. Days are
 
 ## Later
 
-Automatic generation, teacher availability constraints, lab batches, iCal export, utilisation reports.
+iCal export. (Automatic generation, teacher availability, lab batches and utilisation reports are done; see below.)
 
 ## Generator (E4)
 
@@ -53,3 +53,39 @@ Not AI: a constraint algorithm. Hard rules: no teacher, room or section double b
 | POST | `timetable-entries/{id}/lock` | `timetable.manage` | `locked` true\|false |
 | GET / PUT | `employees/{id}/availability` | the teacher or `timetable.manage` | Grid on the default template; PUT `cells[]{day, slot_id}` = unavailable periods |
 | GET | `timetable-reports/utilisation?term_id=&type=teacher\|room&department_id=` | `timetable.view` | `capacity` (periods a week), `rows[]{name, used, percent}` |
+
+## Faculty allocation and semester-wise generation
+
+Order of work: **Academic year → Term → Course (programme) → Semester → allocate faculty → readiness → generate (drafts) → review and edit → publish.** The semester running in a term comes from the students' term registrations for that term (`term_registrations.term_number`), not from the semester number alone. HODs only see and change their own department (`OUTSIDE_DEPARTMENT` 403).
+
+### Allocation rules (`academics.allocations.manage`)
+
+- One teacher per section and subject for theory and tutorial (`ONE_TEACHER_PER_CLASS` 409); the same teacher may add a tutorial. Other sections of the subject may have other teachers.
+- Labs: one teacher per lab batch. When the section has lab batches, `lab_batch_id` is required (`LAB_BATCH_REQUIRED` 422); a batch of another section or term is `LAB_BATCH_INVALID`; a batch (or a whole-section lab) that already has a teacher is `ALREADY_ALLOCATED` 409. One teacher may take several batches.
+- Weekly and daily workload limits are checked (`WORKLOAD_LIMIT`); those who may override give `override_reason`.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `semester-allocations?term_id=&programme_id=&semester=` | `term{id, name, type, academic_year}`, `programme`, `semester`, `can_override`, `registered`, `without_section`, `sections[]{id, name, batch, students, without_lab_batch, lab_batches[]}`, `subjects[]{offering_id, code, title, type, scheduled, weekly_hours, classes[]{id, section, teachers[], lab_batches[]{id, name, teacher}}}`, `not_offered[]` |
+| POST | `offering-sections/{id}/allocations` | `employee_id`, `component` theory\|lab\|tutorial, `weekly_hours`, `lab_batch_id?`, `override_reason?` |
+| PUT | `faculty-allocations/{id}` | Replace the teacher: `employee_id`, `override_reason?`. Theory moves all the old teacher's non-lab hours of the class; draft timetable periods follow. Refused with `TIMETABLE_PUBLISHED` once the section's timetable is published. |
+| DELETE | `faculty-allocations/{id}` | Remove a teacher |
+| GET | `employees/{id}/workload?term_id=&add_hours=` | Current load, total after the change, limits, warnings — shown before confirming |
+
+### Readiness (blocks generation)
+
+`GET timetable-generations/readiness?term_id=&programme_id=&semester=&slot_template_id=` → `{ready, errors, warnings, checks[]{key, title, ok, items[]{level: error|warning, message}}}`.
+
+| Check | Errors (block) | Warnings |
+|---|---|---|
+| `students` | No registrations for the semester in the term; registered students without a section | No lab batches (labs run with the whole section); students not in a lab batch; term type does not match the semester |
+| `subjects` | No timetabled subjects; a subject without weekly hours | Curriculum subjects not offered; types that are not timetabled (project, internship…) |
+| `faculty` | "Faculty allocation is missing for {subject} – Section {X}[ – Batch {B}]"; more than one teacher for a section and subject | Teachers over their weekly limit |
+| `configuration` | No periods; no classroom; fewer laboratories than lab batches; more periods needed than the week has | Sections already published (skipped) |
+
+`POST timetable-generations` with `programme_id` and `semester` runs the same check first and refuses with `NOT_READY` 422 (`context.readiness`). When ready it generates every section and lab batch of the semester as drafts; each batch's lab uses its own teacher. Publishing still refuses timetables with clashes.
+
+### Screens
+
+- **Academic setup → Faculty allocation** (`/faculty-allocation`): selectors, a card per subject with a row per section or lab batch, Allocate / Replace / Remove with the workload preview.
+- **Generate timetable**: Academic year, Term, Course and Semester selectors, the readiness card with links to fix each item; Generate is disabled until ready.

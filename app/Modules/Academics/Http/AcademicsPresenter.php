@@ -129,6 +129,8 @@ final class AcademicsPresenter
             'name' => $allocation->employee->user->name,
             'component' => $allocation->component->value,
             'weekly_hours' => $allocation->weekly_hours,
+            'lab_batch' => $allocation->lab_batch_id === null ? null : ['id' => $allocation->labBatch?->ulid, 'name' => $allocation->labBatch?->name],
+            'override_reason' => $allocation->override_reason,
         ];
     }
 

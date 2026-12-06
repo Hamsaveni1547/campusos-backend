@@ -2,6 +2,7 @@
 
 use App\Modules\Students\Http\Controllers\MyStudentController;
 use App\Modules\Students\Http\Controllers\StudentController;
+use App\Modules\Students\Http\Controllers\StudentListController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->group(function (): void {
@@ -17,6 +18,7 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
     Route::get('students/summary', [StudentController::class, 'summary'])->name('students.summary');
     Route::get('student-change-requests', [StudentController::class, 'changeRequests'])->name('student-change-requests.index');
     Route::post('student-change-requests/{changeRequest}/review', [StudentController::class, 'reviewChangeRequest'])->name('student-change-requests.review');
+    Route::get('students/list-pdf', [StudentListController::class, 'pdf'])->name('students.list-pdf');
     Route::get('students', [StudentController::class, 'index'])->name('students.index');
     Route::post('students/university-numbers', [StudentController::class, 'universityNumbers'])->name('students.university-numbers');
     Route::post('students', [StudentController::class, 'store'])->name('students.store');

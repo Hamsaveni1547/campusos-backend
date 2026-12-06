@@ -13,6 +13,7 @@ use App\Modules\Academics\Services\AcademicsService;
 use App\Modules\Academics\Services\RegistrationService;
 use App\Modules\Institution\Models\Term;
 use App\Modules\Students\Models\Student;
+use App\Shared\Authorization\DepartmentScope;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Http\ApiResponse;
 use App\Shared\Settings\SettingsRepository;
@@ -84,6 +85,7 @@ class RegistrationController extends Controller
         $registrations = TermRegistration::query()
             ->with(self::RELATIONS)
             ->where('term_id', $term->id ?? 0)
+            ->when($this->departments($request), fn ($query, $departments) => $query->whereHas('student.programme', fn ($query) => $query->whereIn('department_id', $departments)))
             ->when($request->input('filter.status'), fn ($query, $status) => $query->where('status', $status))
             ->when($request->input('filter.programme'), fn ($query, $id) => $query->whereHas('student.programme', fn ($query) => $query->where('ulid', $id)))
             ->when($request->input('filter.section'), fn ($query, $id) => $query->whereHas('section', fn ($query) => $query->where('ulid', $id)))
@@ -106,12 +108,27 @@ class RegistrationController extends Controller
         $staff = $request->user();
         $done = 0;
 
-        TermRegistration::query()->whereIn('ulid', $validated['ids'])->each(function (TermRegistration $registration) use ($validated, $staff, &$done): void {
-            $this->registrations->decide($registration, (bool) $validated['approve'], $validated['remarks'] ?? null, $staff);
-            $done++;
-        });
+        TermRegistration::query()->whereIn('ulid', $validated['ids'])
+            ->when($this->departments($request), fn ($query, $departments) => $query->whereHas('student.programme', fn ($query) => $query->whereIn('department_id', $departments)))
+            ->each(function (TermRegistration $registration) use ($validated, $staff, &$done): void {
+                $this->registrations->decide($registration, (bool) $validated['approve'], $validated['remarks'] ?? null, $staff);
+                $done++;
+            });
 
         return ApiResponse::data(['decided' => $done, 'message' => "{$done} registration(s) ".($validated['approve'] ? 'approved' : 'rejected').'.']);
+    }
+
+    /**
+     * Departments an HOD may decide for (null = all).
+     *
+     * @return list<int>|null
+     */
+    private function departments(Request $request): ?array
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return DepartmentScope::for($user, AcademicsPermissions::RegistrationsApprove, homeDepartment: true);
     }
 
     /**

@@ -2,9 +2,12 @@
 
 namespace App\Modules\Timetable\Http\Controllers;
 
+use App\Models\User;
+use App\Modules\Institution\Models\Department;
 use App\Modules\Timetable\Authorization\TimetablePermissions;
 use App\Modules\Timetable\Models\SlotTemplate;
 use App\Modules\Timetable\Models\TimeSlot;
+use App\Shared\Authorization\DepartmentScope;
 use App\Shared\Exceptions\BusinessRuleException;
 use App\Shared\Http\ApiResponse;
 use App\Shared\Tenancy\CurrentInstitution;
@@ -22,21 +25,41 @@ use Illuminate\Validation\Rule;
  */
 class SlotTemplateController extends Controller
 {
-    public function index(): JsonResponse
+    /**
+     * College-wide templates, plus department templates (HODs see their own department's).
+     */
+    public function index(Request $request): JsonResponse
     {
-        return ApiResponse::list(SlotTemplate::query()->with('slots')->orderByDesc('is_default')->orderBy('name')->get(), fn (SlotTemplate $template): array => self::present($template));
+        $departments = $this->departments($request);
+
+        return ApiResponse::list(
+            SlotTemplate::query()->with(['slots', 'department'])
+                ->when($departments !== null, fn ($q) => $q->where(fn ($q) => $q->whereNull('department_id')->orWhereIn('department_id', $departments)))
+                ->orderBy('department_id')->orderByDesc('is_default')->orderBy('name')->get(),
+            fn (SlotTemplate $template): array => self::present($template),
+        );
     }
 
     /**
-     * `name, working_days[] (1 = Mon … 7 = Sun), is_default, slots[]: {label, starts_at (HH:MM), ends_at, is_break}`.
+     * `name, working_days[] (1 = Mon … 7 = Sun), is_default, slots[]: {label, starts_at (HH:MM), ends_at, is_break}`,
+     * `department_id?` (an HOD's templates always belong to their department; empty = college-wide, admins only).
      */
     public function store(Request $request): JsonResponse
     {
         Gate::authorize(TimetablePermissions::Manage);
         $validated = $request->validate($this->rules());
+        $departmentId = isset($validated['department_id']) ? Department::query()->where('ulid', $validated['department_id'])->value('id') : null;
+        $departments = $this->departments($request);
 
-        $template = DB::transaction(function () use ($validated): SlotTemplate {
-            $template = SlotTemplate::query()->create(['name' => $validated['name'], 'working_days' => $this->days($validated['working_days']), 'is_default' => (bool) ($validated['is_default'] ?? false)]);
+        // HODs create templates for their own department.
+        if ($departmentId === null && $departments !== null) {
+            $departmentId = $departments[0] ?? null;
+        }
+
+        $this->authorizeTemplate($request, $departmentId);
+
+        $template = DB::transaction(function () use ($validated, $departmentId): SlotTemplate {
+            $template = SlotTemplate::query()->create(['name' => $validated['name'], 'department_id' => $departmentId, 'working_days' => $this->days($validated['working_days']), 'is_default' => (bool) ($validated['is_default'] ?? false)]);
             $this->saveSlots($template, $validated['slots']);
             $this->keepOneDefault($template);
 
@@ -52,6 +75,7 @@ class SlotTemplateController extends Controller
     public function update(Request $request, SlotTemplate $slotTemplate): JsonResponse
     {
         Gate::authorize(TimetablePermissions::Manage);
+        $this->authorizeTemplate($request, $slotTemplate->department_id);
         $validated = $request->validate($this->rules($slotTemplate, false));
 
         DB::transaction(function () use ($validated, $slotTemplate): void {
@@ -76,11 +100,35 @@ class SlotTemplateController extends Controller
         return ApiResponse::data(self::present($slotTemplate->refresh()->load('slots')));
     }
 
-    public function destroy(SlotTemplate $slotTemplate): JsonResponse
+    public function destroy(Request $request, SlotTemplate $slotTemplate): JsonResponse
     {
         Gate::authorize(TimetablePermissions::Manage);
+        $this->authorizeTemplate($request, $slotTemplate->department_id);
 
         return ApiResponse::deleteUnlessUsed($slotTemplate, ['timetables' => 'timetables'], 'period template');
+    }
+
+    /**
+     * @return list<int>|null departments the user's timetable rights cover (null = all)
+     */
+    private function departments(Request $request): ?array
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return DepartmentScope::for($user, [TimetablePermissions::View, TimetablePermissions::Manage], homeDepartment: true);
+    }
+
+    /**
+     * College-wide templates are changed by college-wide roles only; a department's by its HOD (or college-wide roles).
+     */
+    private function authorizeTemplate(Request $request, ?int $departmentId): void
+    {
+        $departments = $this->departments($request);
+
+        if ($departments !== null && ($departmentId === null || ! in_array($departmentId, $departments, true))) {
+            throw new BusinessRuleException($departmentId === null ? 'The college-wide periods are set by the administrator. Make a template for your department instead.' : 'This belongs to another department.', 'OUTSIDE_DEPARTMENT', 403);
+        }
     }
 
     /**
@@ -91,6 +139,7 @@ class SlotTemplateController extends Controller
         return [
             'id' => $template->ulid,
             'name' => $template->name,
+            'department' => $template->department_id === null ? null : ['id' => $template->department?->ulid, 'name' => $template->department?->name],
             'working_days' => $template->working_days,
             'is_default' => $template->is_default,
             'slots' => $template->slots->map(fn (TimeSlot $slot): array => [
@@ -116,6 +165,7 @@ class SlotTemplateController extends Controller
             'working_days' => [$required, 'array', 'min:1', 'max:7'],
             'working_days.*' => ['integer', 'between:1,7', 'distinct'],
             'is_default' => ['sometimes', 'boolean'],
+            'department_id' => ['sometimes', 'nullable', 'string', 'size:26'],
             'slots' => [$required, 'array', 'min:1', 'max:16'],
             'slots.*.label' => ['required', 'string', 'max:30'],
             'slots.*.starts_at' => ['required', 'date_format:H:i'],
@@ -163,7 +213,8 @@ class SlotTemplateController extends Controller
     private function keepOneDefault(SlotTemplate $template): void
     {
         if ($template->is_default) {
-            SlotTemplate::query()->whereKeyNot($template->id)->update(['is_default' => false]);
+            // One default per department, and one college-wide default.
+            SlotTemplate::query()->whereKeyNot($template->id)->where(fn ($q) => $template->department_id === null ? $q->whereNull('department_id') : $q->where('department_id', $template->department_id))->update(['is_default' => false]);
         }
     }
 }

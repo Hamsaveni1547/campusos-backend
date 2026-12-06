@@ -4,9 +4,16 @@ namespace App\Modules\Timetable\Services;
 
 use App\Models\User;
 use App\Modules\Academics\Models\FacultyAllocation;
+use App\Modules\Academics\Models\LabBatch;
 use App\Modules\Academics\Models\OfferingSection;
+use App\Modules\Academics\Services\WorkloadService;
 use App\Modules\Communication\Services\CampusAlerts;
 use App\Modules\HR\Models\Employee;
+use App\Modules\Institution\Enums\RoomType;
+use App\Modules\Institution\Models\Room;
+use App\Modules\Institution\Models\Section;
+use App\Modules\Students\Enums\StudentStatus;
+use App\Modules\Students\Models\Student;
 use App\Modules\Timetable\Models\TimeSlot;
 use App\Modules\Timetable\Models\Timetable;
 use App\Modules\Timetable\Models\TimetableAdjustment;
@@ -26,7 +33,12 @@ class TimetableService
     // ----- building --------------------------------------------------------
 
     /**
-     * @param  array{day_of_week: int, time_slot_id: int, offering_section_id: int, employee_id?: int|null, room_id?: int|null, component?: string|null}  $data
+     * Add, change or move a period. A period holds one class for the whole section, or one lab class per lab batch
+     * (all batches of the section in their labs at the same time). Refused: busy section or batch, busy teacher or
+     * room, a laboratory missing for a lab or too small, and a lab while another section of the same programme and
+     * semester is in its lab.
+     *
+     * @param  array{day_of_week: int, time_slot_id: int, offering_section_id: int, employee_id?: int|null, room_id?: int|null, component?: string|null, lab_batch_id?: int|null}  $data
      */
     public function saveEntry(Timetable $timetable, array $data, ?TimetableEntry $entry = null): TimetableEntry
     {
@@ -57,13 +69,37 @@ class TimetableService
             throw new BusinessRuleException('This teacher is not allocated to the class.', 'TEACHER_NOT_ALLOCATED', 422);
         }
 
-        $taken = $timetable->entries()->where('day_of_week', $data['day_of_week'])->where('time_slot_id', $slot->id)->when($entry, fn ($query) => $query->whereKeyNot($entry->id))->exists();
+        $batchId = $data['lab_batch_id'] ?? null;
+        $batch = $batchId === null ? null : LabBatch::query()->withCount('members')->find($batchId);
 
-        if ($taken) {
+        if ($batchId !== null && ($batch === null || $batch->section_id !== $timetable->section_id || $batch->term_id !== $timetable->term_id)) {
+            throw new BusinessRuleException('Choose a lab batch of this section in this term.', 'BATCH_INVALID', 422);
+        }
+
+        if ($batch !== null && $component !== 'lab') {
+            throw new BusinessRuleException('Only lab classes can be given to one lab batch.', 'BATCH_LAB_ONLY', 422);
+        }
+
+        $period = $timetable->entries()->where('day_of_week', $data['day_of_week'])->where('time_slot_id', $slot->id)->when($entry, fn ($query) => $query->whereKeyNot($entry->id))->get(['id', 'lab_batch_id']);
+
+        if ($batch === null && $period->isNotEmpty()) {
             throw new BusinessRuleException('The section already has a class in that period.', 'SECTION_BUSY', 409);
         }
 
+        if ($batch !== null && $period->contains(fn (TimetableEntry $e): bool => $e->lab_batch_id === null)) {
+            throw new BusinessRuleException('The whole section has a class in that period.', 'SECTION_BUSY', 409);
+        }
+
+        if ($batch !== null && $period->contains('lab_batch_id', $batch->id)) {
+            throw new BusinessRuleException("Batch {$batch->name} already has a class in that period.", 'BATCH_BUSY', 409);
+        }
+
         $this->assertFree($timetable->term_id, $data['day_of_week'], $slot, $employeeId, $data['room_id'] ?? null, $entry?->id);
+        $this->assertRoomFits($data['room_id'] ?? null, $component, $batch !== null ? (int) $batch->members_count : $this->strength($timetable->section_id));
+
+        if ($component === 'lab' && ($other = $this->labClash($timetable, (int) $data['day_of_week'], $slot)) !== null) {
+            throw new BusinessRuleException("Another section of this semester ({$other}) has a lab then. Labs of the same semester are at different times.", 'LAB_TIME_TAKEN', 409);
+        }
 
         $entry ??= new TimetableEntry(['timetable_id' => $timetable->id]);
         $entry->fill([
@@ -73,9 +109,93 @@ class TimetableService
             'employee_id' => $employeeId,
             'room_id' => $data['room_id'] ?? null,
             'component' => $component,
+            'lab_batch_id' => $batch?->id,
         ])->save();
 
         return $entry;
+    }
+
+    /**
+     * Warnings (not refusals) after a change: a teacher over their daily or weekly teaching limit in this term.
+     *
+     * @return list<string>
+     */
+    public function limitWarnings(TimetableEntry $entry): array
+    {
+        if ($entry->employee_id === null) {
+            return [];
+        }
+
+        $teacher = Employee::query()->with('user')->findOrFail($entry->employee_id);
+        $limits = app(WorkloadService::class)->limits($teacher);
+        $termId = $entry->timetable->term_id;
+        $periods = TimetableEntry::query()->where('employee_id', $teacher->id)->whereHas('timetable', fn ($q) => $q->where('term_id', $termId));
+        $today = (clone $periods)->where('day_of_week', $entry->day_of_week)->count();
+        $week = $periods->count();
+        $warnings = [];
+
+        if ($limits['daily'] > 0 && $today > $limits['daily']) {
+            $warnings[] = "{$teacher->user->name} now has {$today} periods that day; the limit is {$limits['daily']}.";
+        }
+
+        if ($limits['weekly'] > 0 && $week > $limits['weekly']) {
+            $warnings[] = "{$teacher->user->name} now has {$week} periods a week; the limit is {$limits['weekly']}.";
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * Labs need a laboratory, and every room must seat the class (the lab batch, or the section's active students).
+     */
+    private function assertRoomFits(?int $roomId, string $component, int $students): void
+    {
+        $room = $roomId === null ? null : Room::query()->find($roomId);
+
+        if ($room === null) {
+            return;
+        }
+
+        if ($component === 'lab' && $room->type !== RoomType::Laboratory) {
+            throw new BusinessRuleException("Labs need a laboratory; {$room->code} is not one.", 'ROOM_TYPE', 422);
+        }
+
+        if ($room->capacity > 0 && $students > $room->capacity) {
+            throw new BusinessRuleException("{$room->code} seats {$room->capacity}; this class has {$students} students.", 'ROOM_TOO_SMALL', 422);
+        }
+    }
+
+    private function strength(int $sectionId): int
+    {
+        return Student::query()->where('section_id', $sectionId)->where('status', StudentStatus::Active)->count();
+    }
+
+    /**
+     * The other section of the same programme and semester that has a lab overlapping this period, if any.
+     */
+    private function labClash(Timetable $timetable, int $day, TimeSlot $slot): ?string
+    {
+        $section = $timetable->section()->with('batch')->firstOrFail();
+        $siblings = Section::query()->whereHas('batch', fn ($q) => $q->where('programme_id', $section->batch->programme_id))->whereKeyNot($section->id)->pluck('id')->all();
+
+        if ($siblings === []) {
+            return null;
+        }
+
+        $semesters = app(TimetableGenerator::class)->semesters([$section->id, ...$siblings]);
+        $mine = $semesters[$section->id] ?? null;
+        $same = array_keys(array_filter($semesters, fn (int $s, int $id): bool => $id !== $section->id && $s === $mine, ARRAY_FILTER_USE_BOTH));
+
+        if ($mine === null || $same === []) {
+            return null;
+        }
+
+        $other = TimetableEntry::query()->with('timetable.section.batch')->where('component', 'lab')->where('day_of_week', $day)
+            ->whereHas('timetable', fn ($q) => $q->where('term_id', $timetable->term_id)->whereIn('section_id', $same))
+            ->whereHas('slot', fn ($q) => $q->where('starts_at', '<', $slot->ends_at)->where('ends_at', '>', $slot->starts_at))
+            ->first();
+
+        return $other === null ? null : $other->timetable->section->batch->name.' '.$other->timetable->section->name;
     }
 
     public function deleteEntry(TimetableEntry $entry): void
@@ -97,6 +217,10 @@ class TimetableService
         $found = [];
 
         foreach ($timetable->entries()->with(['slot', 'employee.user', 'room'])->get() as $entry) {
+            if ($entry->component === 'lab' && ($other = $this->labClash($timetable, $entry->day_of_week, $entry->slot)) !== null) {
+                $found[] = ['entry_id' => $entry->ulid, 'day_of_week' => $entry->day_of_week, 'slot' => $entry->slot->label, 'kind' => 'lab_time', 'with' => $other];
+            }
+
             foreach (['teacher' => $entry->employee_id, 'room' => $entry->room_id] as $kind => $id) {
                 if ($id === null) {
                     continue;
@@ -256,7 +380,7 @@ class TimetableService
      * @param  'section'|'teacher'|'room'  $by
      * @return list<array<string, mixed>>
      */
-    public function day(Carbon $date, string $by, int $id, ?int $termId): array
+    public function day(Carbon $date, string $by, int $id, ?int $termId, ?int $labBatchId = null): array
     {
         $day = $date->dayOfWeekIso;
 
@@ -267,12 +391,14 @@ class TimetableService
         $substitutedFor = $adjustments->where('type', 'substituted')->where('employee_id', $id)->pluck('timetable_entry_id')->all();
 
         $entries = TimetableEntry::query()
-            ->with(['slot', 'class.offering.course', 'class.section.batch', 'employee.user', 'room'])
+            ->with(['slot', 'class.offering.course', 'class.section.batch', 'employee.user', 'room', 'labBatch'])
             ->join('timetables', 'timetables.id', '=', 'timetable_entries.timetable_id')
             ->where('timetables.status', 'published')
             ->when($termId, fn ($query) => $query->where('timetables.term_id', $termId))
             ->where('timetable_entries.day_of_week', $day)
             ->when($by === 'section', fn ($query) => $query->where('timetables.section_id', $id))
+            // One lab batch: the section's whole-class periods plus that batch's labs.
+            ->when($by === 'section' && $labBatchId !== null, fn ($query) => $query->where(fn ($q) => $q->whereNull('timetable_entries.lab_batch_id')->orWhere('timetable_entries.lab_batch_id', $labBatchId)))
             ->when($by === 'room', fn ($query) => $query->where('timetable_entries.room_id', $id))
             ->when($by === 'teacher', fn ($query) => $query->where(fn ($query) => $query->where('timetable_entries.employee_id', $id)->orWhereIn('timetable_entries.id', $substitutedFor)))
             ->select('timetable_entries.*')
@@ -292,7 +418,7 @@ class TimetableService
             };
 
             if ($matches) {
-                $rows[] = $this->row($entry->slot, $entry->class, $teacher, $entry->room, $change->type ?? 'scheduled', $change?->reason, $entry->ulid, $change?->ulid, $by === 'teacher' && $change?->type === 'substituted' && $entry->employee_id === $id ? 'handed_over' : null);
+                $rows[] = $this->row($entry->slot, $entry->class, $teacher, $entry->room, $change->type ?? 'scheduled', $change?->reason, $entry->ulid, $change?->ulid, $by === 'teacher' && $change?->type === 'substituted' && $entry->employee_id === $id ? 'handed_over' : null) + ['lab_batch' => $entry->labBatch?->name];
             }
         }
 
@@ -334,6 +460,7 @@ class TimetableService
             'room' => $room?->code,
             'status' => $note ?? $status,
             'reason' => $reason,
+            'lab_batch' => null,
         ];
     }
 
@@ -420,6 +547,7 @@ class TimetableService
             'generated' => $entry->generation_id !== null,
             'teacher' => $entry->employee === null ? null : ['id' => $entry->employee->ulid, 'name' => $entry->employee->user->name],
             'room' => $entry->room === null ? null : ['id' => $entry->room->ulid, 'code' => $entry->room->code],
+            'lab_batch' => $entry->lab_batch_id === null ? null : ['id' => $entry->labBatch?->ulid, 'name' => $entry->labBatch?->name],
         ])->values()->all();
     }
 }

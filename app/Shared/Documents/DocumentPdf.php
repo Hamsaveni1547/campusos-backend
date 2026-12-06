@@ -24,8 +24,9 @@ class DocumentPdf
      * @param  array<string, mixed>  $data  passed to the Blade view
      * @param  array<string, string|int|float|null>  $summary  shown on the public verify page (no sensitive data)
      * @param  bool  $inline  open in the browser (to print) instead of downloading
+     * @param  string  $orientation  portrait|landscape (A4)
      */
-    public function download(string $type, string $reference, string $title, string $issuedTo, string $view, array $data, array $summary, string $filename, bool $inline = false): Response
+    public function download(string $type, string $reference, string $title, string $issuedTo, string $view, array $data, array $summary, string $filename, bool $inline = false, string $orientation = 'portrait'): Response
     {
         $code = $this->verificationCode($type, $reference, $title, $issuedTo, $summary);
         $institution = $this->institution->require();
@@ -37,7 +38,7 @@ class DocumentPdf
             'documentTitle' => $title,
             'verificationCode' => $code,
             'verifyUrl' => rtrim((string) config('campusos.frontend_url'), '/').'/verify/'.$code,
-        ])->setPaper('a4')->setOption('isFontSubsettingEnabled', true);
+        ])->setPaper('a4', $orientation)->setOption('isFontSubsettingEnabled', true);
 
         return $inline ? $pdf->stream(Str::slug($filename).'.pdf') : $pdf->download(Str::slug($filename).'.pdf');
     }

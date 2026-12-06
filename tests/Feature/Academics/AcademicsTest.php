@@ -107,10 +107,21 @@ class AcademicsTest extends TestCase
         $this->api('POST', 'offering-sections/'.$classA.'/allocations', $admin, ['employee_id' => $clerk['id'], 'component' => 'theory', 'weekly_hours' => 3])->assertStatus(422)->assertJsonPath('code', 'FACULTY_NOT_ELIGIBLE');
         $this->api('POST', 'offering-sections/'.$classA.'/allocations', $admin, ['employee_id' => $teacher['id'], 'component' => 'theory', 'weekly_hours' => 3])->assertCreated()->assertJsonPath('data.warning', null);
         $this->api('POST', 'offering-sections/'.$classA.'/allocations', $admin, ['employee_id' => $teacher['id'], 'component' => 'theory', 'weekly_hours' => 3])->assertStatus(409);
-        $this->api('POST', 'offering-sections/'.$classB.'/allocations', $admin, ['employee_id' => $teacher['id'], 'component' => 'theory', 'weekly_hours' => 3])->assertCreated()
-            ->assertJsonPath('data.warning', 'Dr. Kavya now teaches 6 hours a week (limit 4).');
+        // Before saving, the screen shows the load the new hours would make.
+        $this->api('GET', 'employees/'.$teacher['id'].'/workload?add_hours=3', $admin)->assertOk()
+            ->assertJsonPath('data.current', 3)->assertJsonPath('data.total', 6)->assertJsonPath('data.limits.weekly', 4)->assertJsonPath('data.over', true)
+            ->assertJsonPath('data.can_override', true)->assertJsonPath('data.classes.0.weekly_hours', 3);
 
-        $this->api('GET', 'faculty-workload', $admin)->assertOk()->assertJsonPath('data.faculty.0.weekly_hours', 6)->assertJsonPath('data.faculty.0.over_limit', true);
+        // Over the limit: refused without a reason, allowed with one (the admin holds the override permission).
+        $this->api('POST', 'offering-sections/'.$classB.'/allocations', $admin, ['employee_id' => $teacher['id'], 'component' => 'theory', 'weekly_hours' => 3])
+            ->assertStatus(409)->assertJsonPath('code', 'WORKLOAD_LIMIT')->assertJsonPath('context.workload.total', 6)
+            ->assertJsonPath('message', 'Dr. Kavya would teach 6 hours a week; the limit is 4. Give a reason to allow it.');
+        $this->api('POST', 'offering-sections/'.$classB.'/allocations', $admin, ['employee_id' => $teacher['id'], 'component' => 'theory', 'weekly_hours' => 3, 'override_reason' => 'Senior faculty on leave'])
+            ->assertCreated()->assertJsonPath('data.override_reason', 'Senior faculty on leave')
+            ->assertJsonPath('data.warning', 'Dr. Kavya would teach 6 hours a week; the limit is 4. Allowed: Senior faculty on leave');
+
+        $this->api('GET', 'faculty-workload', $admin)->assertOk()->assertJsonPath('data.faculty.0.weekly_hours', 6)->assertJsonPath('data.faculty.0.over_limit', true)
+            ->assertJsonPath('data.faculty.0.limit', 4)->assertJsonPath('data.faculty.0.overridden', true);
         $this->api('GET', 'course-offerings?filter[unallocated]=1', $admin)->assertJsonCount(0, 'data');
 
         $kavya = $this->activate(User::query()->where('email', 'kavya@example.edu')->firstOrFail());

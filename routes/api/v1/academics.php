@@ -4,6 +4,8 @@ use App\Modules\Academics\Http\Controllers\CourseController;
 use App\Modules\Academics\Http\Controllers\CurriculumController;
 use App\Modules\Academics\Http\Controllers\OfferingController;
 use App\Modules\Academics\Http\Controllers\RegistrationController;
+use App\Modules\Academics\Http\Controllers\SectionPlanController;
+use App\Modules\Academics\Http\Controllers\SemesterAllocationController;
 use App\Modules\Academics\Http\Controllers\SyllabusDocumentController;
 use App\Modules\Academics\Http\Controllers\TeachingController;
 use Illuminate\Support\Facades\Route;
@@ -34,10 +36,22 @@ Route::middleware(['auth:sanctum', 'resolve.institution', 'account.ready'])->gro
 
     // Offerings and allocation
     Route::get('faculty-workload', [OfferingController::class, 'workload'])->name('faculty-workload');
+    Route::get('semester-allocations', [SemesterAllocationController::class, 'show'])->name('semester-allocations.show');
     Route::post('course-offerings/generate', [OfferingController::class, 'generate'])->name('course-offerings.generate');
     Route::apiResource('course-offerings', OfferingController::class);
     Route::post('offering-sections/{offeringSection}/allocations', [OfferingController::class, 'allocate'])->name('offering-sections.allocate');
+    Route::put('faculty-allocations/{facultyAllocation}', [OfferingController::class, 'replace'])->name('faculty-allocations.replace');
     Route::delete('faculty-allocations/{facultyAllocation}', [OfferingController::class, 'deallocate'])->name('faculty-allocations.destroy');
+    Route::get('employees/{employee}/workload', [OfferingController::class, 'employeeWorkload'])->name('employees.workload');
+    Route::put('employees/{employee}/workload-limits', [OfferingController::class, 'workloadLimits'])->name('employees.workload-limits');
+
+    // Sections and lab batches of a batch in a term
+    Route::get('batches/{batch}/section-plan', [SectionPlanController::class, 'show'])->name('batches.section-plan');
+    Route::post('batches/{batch}/section-plan/distribute', [SectionPlanController::class, 'distribute'])->name('batches.section-plan.distribute');
+    Route::post('sections/{section}/students', [SectionPlanController::class, 'move'])->name('sections.students.move');
+    Route::get('sections/{section}/lab-batches', [SectionPlanController::class, 'labBatches'])->name('sections.lab-batches');
+    Route::post('sections/{section}/lab-batches/distribute', [SectionPlanController::class, 'distributeLabBatches'])->name('sections.lab-batches.distribute');
+    Route::post('lab-batches/{labBatch}/students', [SectionPlanController::class, 'moveToLabBatch'])->name('lab-batches.students.move');
 
     // Term registration
     Route::get('me/term-registration', [RegistrationController::class, 'mine'])->name('me.term-registration');

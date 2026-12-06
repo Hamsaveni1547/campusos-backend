@@ -3,8 +3,11 @@
 namespace App\Modules\Timetable\Http\Controllers;
 
 use App\Models\User;
+use App\Modules\Academics\Models\LabBatch;
+use App\Modules\Academics\Models\LabBatchStudent;
 use App\Modules\Academics\Models\OfferingSection;
 use App\Modules\HR\Models\Employee;
+use App\Modules\Institution\Enums\RoomType;
 use App\Modules\Institution\Models\Room;
 use App\Modules\Institution\Models\Section;
 use App\Modules\Institution\Models\Term;
@@ -34,15 +37,15 @@ class ScheduleController extends Controller
     public function __construct(private TimetableService $timetables) {}
 
     /**
-     * Published week for one of `filter[section]`, `filter[teacher]` (employee id), `filter[room]`; `filter[term]` default current.
+     * Published week for one of `filter[section]`, `filter[teacher]` (employee id), `filter[room]` (classroom or
+     * laboratory), `filter[lab_batch]` (the section's whole-class periods plus that batch's labs); `filter[term]` default current.
      */
     public function week(Request $request): JsonResponse
     {
         Gate::authorize(TimetablePermissions::View);
-        [$by, $id] = $this->target($request);
-        $this->assertInDepartment($request, $by, $id);
+        [$by, $id, $batch] = $this->resolve($request);
 
-        return ApiResponse::data($this->weekFor($by, $id, $this->term($request->input('filter.term'))));
+        return ApiResponse::data($this->weekFor($by, $id, $this->term($request->input('filter.term')), $batch));
     }
 
     /**
@@ -52,11 +55,30 @@ class ScheduleController extends Controller
     {
         Gate::authorize(TimetablePermissions::View);
         $request->validate(['date' => ['sometimes', 'date']]);
-        [$by, $id] = $this->target($request);
-        $this->assertInDepartment($request, $by, $id);
+        [$by, $id, $batch] = $this->resolve($request);
         $date = Carbon::parse($request->input('date', now()->toDateString()));
 
-        return ApiResponse::data(['date' => $date->toDateString(), 'periods' => $this->timetables->day($date, $by, $id, $this->term(null)?->id)]);
+        return ApiResponse::data(['date' => $date->toDateString(), 'periods' => $this->timetables->day($date, $by, $id, $this->term(null)?->id, $batch)]);
+    }
+
+    /**
+     * The target as a section, teacher or room, with the lab batch when one was asked for; checks the department.
+     *
+     * @return array{0: 'section'|'teacher'|'room', 1: int, 2: int|null}
+     */
+    private function resolve(Request $request): array
+    {
+        [$by, $id] = $this->target($request);
+        $batch = null;
+
+        if ($by === 'lab_batch') {
+            $batch = $id;
+            [$by, $id] = ['section', (int) LabBatch::query()->whereKey($batch)->value('section_id')];
+        }
+
+        $this->assertInDepartment($request, $by, $id);
+
+        return [$by, $id, $batch];
     }
 
     /**
@@ -80,11 +102,15 @@ class ScheduleController extends Controller
             return ApiResponse::data(['as' => null, 'date' => $date->toDateString(), 'today' => [], 'week' => null]);
         }
 
+        // A student in a lab batch sees only their own batch's labs.
+        $batch = $student !== null && $term !== null ? LabBatchStudent::query()->with('labBatch')->where('term_id', $term->id)->where('student_id', $student->id)->first()?->labBatch : null;
+
         return ApiResponse::data([
             'as' => $by === 'section' ? 'student' : 'teacher',
+            'lab_batch' => $batch?->name,
             'date' => $date->toDateString(),
-            'today' => $this->timetables->day($date, $by, $id, $term?->id),
-            'week' => $this->weekFor($by, $id, $term),
+            'today' => $this->timetables->day($date, $by, $id, $term?->id, $batch?->id),
+            'week' => $this->weekFor($by, $id, $term, $batch?->id),
         ]);
     }
 
@@ -179,11 +205,12 @@ class ScheduleController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function weekFor(string $by, int $id, ?Term $term): array
+    private function weekFor(string $by, int $id, ?Term $term, ?int $labBatchId = null): array
     {
         $entries = TimetableEntry::query()
-            ->with(['slot', 'class.offering.course', 'class.section.batch', 'employee.user', 'room'])
+            ->with(['slot', 'class.offering.course', 'class.section.batch', 'employee.user', 'room', 'labBatch'])
             ->whereHas('timetable', fn ($query) => $query->where('status', 'published')->where('term_id', $term->id ?? 0)->when($by === 'section', fn ($query) => $query->where('section_id', $id)))
+            ->when($labBatchId !== null, fn ($query) => $query->where(fn ($q) => $q->whereNull('lab_batch_id')->orWhere('lab_batch_id', $labBatchId)))
             ->when($by === 'teacher', fn ($query) => $query->where('employee_id', $id))
             ->when($by === 'room', fn ($query) => $query->where('room_id', $id))
             ->get()
@@ -201,11 +228,11 @@ class ScheduleController extends Controller
     }
 
     /**
-     * @return array{0: 'section'|'teacher'|'room', 1: int}
+     * @return array{0: 'section'|'teacher'|'room'|'lab_batch', 1: int}
      */
     private function target(Request $request): array
     {
-        foreach (['section' => Section::class, 'teacher' => Employee::class, 'room' => Room::class] as $by => $model) {
+        foreach (['section' => Section::class, 'teacher' => Employee::class, 'room' => Room::class, 'lab_batch' => LabBatch::class] as $by => $model) {
             if ($request->filled('filter.'.$by)) {
                 $id = $model::query()->where('ulid', $request->input('filter.'.$by))->value('id');
 
@@ -217,7 +244,7 @@ class ScheduleController extends Controller
             }
         }
 
-        throw new BusinessRuleException('Choose a section, teacher or room.', 'TARGET_REQUIRED', 422);
+        throw new BusinessRuleException('Choose a section, lab batch, teacher or room.', 'TARGET_REQUIRED', 422);
     }
 
     /**
@@ -233,17 +260,21 @@ class ScheduleController extends Controller
         $me = Employee::query()->where('user_id', $user->id)->first();
         $taught = $me === null ? [] : OfferingSection::query()->whereHas('allocations', fn ($q) => $q->where('employee_id', $me->id))->pluck('section_id')->unique()->all();
 
-        $sections = Section::query()->with('batch')
+        $visible = Section::query()->with('batch')
             ->whereHas('batch', fn ($q) => $q->where('status', 'active')->when($departments !== null, fn ($q) => $q->whereHas('programme', fn ($q) => $q->whereIn('department_id', $departments))))
-            ->get()->sortBy(fn (Section $s) => $s->batch->name.' '.$s->name)
-            ->map(fn (Section $s) => ['id' => $s->ulid, 'label' => $s->batch->name.' · '.$s->name, 'mine' => in_array($s->id, $taught, true)])->values();
+            ->get()->sortBy(fn (Section $s) => $s->batch->name.' '.$s->name);
+        $sections = $visible->map(fn (Section $s) => ['id' => $s->ulid, 'label' => $s->batch->name.' · '.$s->name, 'mine' => in_array($s->id, $taught, true)])->values();
         $teachers = Employee::query()->with('user:id,name')->where('staff_type', 'teaching')->where('status', 'active')
             ->when($departments !== null, fn ($q) => $q->whereIn('department_id', $departments))
             ->get()->sortBy('user.name')->map(fn (Employee $e) => ['id' => $e->ulid, 'label' => $e->user->name, 'mine' => $me !== null && $e->id === $me->id])->values();
         $rooms = Room::query()->where('status', 'active')->orderBy('code')->get()
-            ->map(fn (Room $r) => ['id' => $r->ulid, 'label' => $r->code.($r->name ? ' · '.$r->name : ''), 'mine' => false])->values();
+            ->map(fn (Room $r) => ['id' => $r->ulid, 'label' => $r->code.($r->name ? ' · '.$r->name : '').($r->type === RoomType::Laboratory ? ' · '.__('laboratory') : ''), 'mine' => false, 'lab' => $r->type === RoomType::Laboratory])->values();
+        $term = $this->term(null);
+        $labBatches = $term === null ? collect() : LabBatch::query()->with('section.batch')->where('term_id', $term->id)->whereIn('section_id', $visible->pluck('id'))->get()
+            ->sortBy(fn (LabBatch $b) => $b->section->batch->name.' '.$b->section->name.' '.$b->name)
+            ->map(fn (LabBatch $b) => ['id' => $b->ulid, 'label' => $b->section->batch->name.' · '.$b->section->name.' · '.$b->name, 'mine' => in_array($b->section_id, $taught, true)])->values();
 
-        return ApiResponse::data(['section' => $sections, 'teacher' => $teachers, 'room' => $rooms, 'limited_to_department' => $departments !== null]);
+        return ApiResponse::data(['section' => $sections, 'lab_batch' => $labBatches, 'teacher' => $teachers, 'room' => $rooms, 'limited_to_department' => $departments !== null]);
     }
 
     /**

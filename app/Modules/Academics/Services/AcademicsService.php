@@ -11,6 +11,7 @@ use App\Modules\Academics\Models\CourseOffering;
 use App\Modules\Academics\Models\Curriculum;
 use App\Modules\Academics\Models\CurriculumCourse;
 use App\Modules\Academics\Models\FacultyAllocation;
+use App\Modules\Academics\Models\LabBatch;
 use App\Modules\Academics\Models\OfferingSection;
 use App\Modules\Academics\Models\TopicCoverage;
 use App\Modules\HR\Enums\EmployeeStatus;
@@ -20,7 +21,6 @@ use App\Modules\Institution\Enums\PeriodStatus;
 use App\Modules\Institution\Models\Section;
 use App\Modules\Institution\Models\Term;
 use App\Shared\Exceptions\BusinessRuleException;
-use App\Shared\Settings\SettingsRepository;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\DB;
  */
 class AcademicsService
 {
-    public function __construct(private SettingsRepository $settings) {}
+    public function __construct(private WorkloadService $workload) {}
 
     // ----- syllabus --------------------------------------------------------
 
@@ -267,42 +267,148 @@ class AcademicsService
     // ----- allocation ------------------------------------------------------
 
     /**
-     * Allocate a teacher. Returns the allocation and a warning when the weekly load goes over the limit.
+     * Allocate a teacher. Going over the teacher's weekly or daily limit is refused (WORKLOAD_LIMIT) unless someone
+     * holding the override permission gives a reason, which is stored on the allocation and in the audit log.
      *
-     * @return array{allocation: FacultyAllocation, warning: string|null}
+     * @return array{allocation: FacultyAllocation, warning: string|null, workload: array<string, mixed>}
      */
-    public function allocate(OfferingSection $offeringSection, Employee $employee, TeachingComponent $component, int $weeklyHours): array
+    public function allocate(OfferingSection $offeringSection, Employee $employee, TeachingComponent $component, int $weeklyHours, ?User $actor = null, ?string $overrideReason = null, ?LabBatch $labBatch = null): array
     {
-        if ($employee->status !== EmployeeStatus::Active || $employee->staff_type !== StaffType::Teaching) {
-            throw new BusinessRuleException('Only active teaching staff can be allocated.', 'FACULTY_NOT_ELIGIBLE', 422);
+        $this->eligible($employee);
+        $termId = $offeringSection->offering->term_id;
+
+        if ($component === TeachingComponent::Lab) {
+            // A lab is taught per lab batch (one teacher each), or by one teacher for the whole section when it has none.
+            $hasBatches = LabBatch::query()->where('section_id', $offeringSection->section_id)->where('term_id', $termId)->exists();
+
+            if ($hasBatches && $labBatch === null) {
+                throw new BusinessRuleException('Choose the lab batch this teacher takes.', 'LAB_BATCH_REQUIRED', 422);
+            }
+
+            if ($labBatch !== null && ($labBatch->section_id !== $offeringSection->section_id || $labBatch->term_id !== $termId)) {
+                throw new BusinessRuleException('That lab batch is not in this section.', 'LAB_BATCH_INVALID', 422);
+            }
+
+            $taken = $offeringSection->allocations()->with('employee.user')->where('component', TeachingComponent::Lab)
+                ->when($labBatch !== null, fn ($q) => $q->where('lab_batch_id', $labBatch->id), fn ($q) => $q->whereNull('lab_batch_id'))->first();
+
+            if ($taken !== null) {
+                throw new BusinessRuleException(($labBatch !== null ? "Batch {$labBatch->name}" : 'This lab').' already has '.$taken->employee->user->name.'. Replace the teacher instead.', 'ALREADY_ALLOCATED', 409);
+            }
+        } else {
+            $labBatch = null;
+            // One teacher per section and subject: theory and tutorial hours belong to the same person.
+            $other = $offeringSection->allocations()->with('employee.user')->where('component', '!=', TeachingComponent::Lab)->where('employee_id', '!=', $employee->id)->first();
+
+            if ($other !== null) {
+                throw new BusinessRuleException("This subject is already taught to the section by {$other->employee->user->name}. Replace the teacher instead.", 'ONE_TEACHER_PER_CLASS', 409);
+            }
+
+            if ($offeringSection->allocations()->where('employee_id', $employee->id)->where('component', $component)->exists()) {
+                throw new BusinessRuleException('This teacher already has this part of the class.', 'ALREADY_ALLOCATED', 409);
+            }
         }
 
-        if ($offeringSection->allocations()->where('employee_id', $employee->id)->where('component', $component)->exists()) {
-            throw new BusinessRuleException('This teacher already has this part of the class.', 'ALREADY_ALLOCATED', 409);
-        }
+        [$workload, $override, $overrider] = $this->checkWorkload($employee, $termId, $weeklyHours, $actor, $overrideReason);
 
         $allocation = $offeringSection->allocations()->create([
             'institution_id' => $offeringSection->institution_id,
             'employee_id' => $employee->id,
+            'lab_batch_id' => $labBatch?->id,
             'component' => $component,
             'weekly_hours' => $weeklyHours,
+            'override_reason' => $override ? trim((string) $overrideReason) : null,
+            'overridden_by' => $override ? $overrider?->id : null,
         ]);
-
-        $load = $this->weeklyLoad($employee, $offeringSection->offering->term_id);
-        $limit = (int) $this->settings->get('academics', 'max_weekly_hours');
 
         return [
             'allocation' => $allocation,
-            'warning' => $limit > 0 && $load > $limit ? "{$employee->user->name} now teaches {$load} hours a week (limit {$limit})." : null,
+            'warning' => $override ? implode(' ', $workload['warnings']).' Allowed: '.trim((string) $overrideReason) : null,
+            'workload' => $workload,
         ];
+    }
+
+    /**
+     * Give the class (or the lab batch) to another teacher. For theory, all of the old teacher's hours of the class
+     * move. Draft timetable periods follow the new teacher; a published timetable must be taken back to draft first.
+     *
+     * @return array{allocation: FacultyAllocation, warning: string|null, workload: array<string, mixed>}
+     */
+    public function replaceTeacher(FacultyAllocation $allocation, Employee $employee, ?User $actor = null, ?string $overrideReason = null): array
+    {
+        $this->eligible($employee);
+        $old = $allocation->employee_id;
+
+        if ($old === $employee->id) {
+            throw new BusinessRuleException('This teacher already has the class.', 'ALREADY_ALLOCATED', 409);
+        }
+
+        $class = $allocation->offeringSection()->with('offering')->firstOrFail();
+        $moving = $allocation->component === TeachingComponent::Lab
+            ? collect([$allocation])
+            : $class->allocations()->where('component', '!=', TeachingComponent::Lab)->where('employee_id', $old)->get();
+        $periods = DB::table('timetable_entries')->join('timetables', 'timetables.id', '=', 'timetable_entries.timetable_id')
+            ->where('timetable_entries.offering_section_id', $class->id)->where('timetable_entries.employee_id', $old)
+            ->when($allocation->component === TeachingComponent::Lab, fn ($q) => $allocation->lab_batch_id === null
+                ? $q->where('timetable_entries.component', 'lab')
+                : $q->where('timetable_entries.lab_batch_id', $allocation->lab_batch_id), fn ($q) => $q->where('timetable_entries.component', '!=', 'lab'));
+
+        if ((clone $periods)->where('timetables.status', 'published')->exists()) {
+            throw new BusinessRuleException('The class is in a published timetable. Take it back to draft first.', 'TIMETABLE_PUBLISHED', 409);
+        }
+
+        [$workload, $override, $overrider] = $this->checkWorkload($employee, $class->offering->term_id, (int) $moving->sum('weekly_hours'), $actor, $overrideReason);
+
+        DB::transaction(function () use ($moving, $employee, $periods, $override, $overrider, $overrideReason): void {
+            foreach ($moving as $item) {
+                $item->forceFill([
+                    'employee_id' => $employee->id,
+                    'override_reason' => $override ? trim((string) $overrideReason) : null,
+                    'overridden_by' => $override ? $overrider?->id : null,
+                ])->save();
+            }
+
+            $periods->update(['timetable_entries.employee_id' => $employee->id]);
+        });
+
+        return [
+            'allocation' => $allocation->refresh(),
+            'warning' => $override ? implode(' ', $workload['warnings']).' Allowed: '.trim((string) $overrideReason) : null,
+            'workload' => $workload,
+        ];
+    }
+
+    private function eligible(Employee $employee): void
+    {
+        if ($employee->status !== EmployeeStatus::Active || $employee->staff_type !== StaffType::Teaching) {
+            throw new BusinessRuleException('Only active teaching staff can be allocated.', 'FACULTY_NOT_ELIGIBLE', 422);
+        }
+    }
+
+    /**
+     * @return array{0: array<string, mixed>, 1: bool, 2: User|null}
+     */
+    private function checkWorkload(Employee $employee, int $termId, int $hours, ?User $actor, ?string $overrideReason): array
+    {
+        $workload = $this->workload->check($employee, $termId, $hours);
+        $overrider = $actor !== null && $actor->can(AcademicsPermissions::AllocationsOverride) ? $actor : null;
+        $override = $workload['over'] && filled($overrideReason) && $overrider !== null;
+
+        if ($workload['over'] && ! $override) {
+            throw new BusinessRuleException(
+                implode(' ', $workload['warnings']).($overrider !== null ? ' Give a reason to allow it.' : ' Ask the Principal to allow it, or choose another teacher.'),
+                'WORKLOAD_LIMIT',
+                409,
+                ['workload' => $workload],
+            );
+        }
+
+        return [$workload, $override, $overrider];
     }
 
     public function weeklyLoad(Employee $employee, int $termId): int
     {
-        return (int) FacultyAllocation::query()
-            ->where('employee_id', $employee->id)
-            ->whereHas('offeringSection.offering', fn ($query) => $query->where('term_id', $termId))
-            ->sum('weekly_hours');
+        return $this->workload->weeklyLoad($employee, $termId);
     }
 
     // ----- teaching --------------------------------------------------------

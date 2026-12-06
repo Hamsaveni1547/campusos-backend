@@ -28,6 +28,8 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $left_on
  * @property Carbon|null $date_of_birth
  * @property EmployeeStatus $status
+ * @property int|null $max_weekly_hours teaching-hour limit for this teacher (null = the institution's setting)
+ * @property int|null $max_daily_hours
  * @property-read User $user
  * @property-read Department|null $department
  * @property-read Designation|null $designation
@@ -37,7 +39,7 @@ use Illuminate\Support\Carbon;
     'user_id', 'employee_code', 'staff_type', 'employment_type', 'department_id', 'designation_id', 'reports_to_id',
     'joined_on', 'contract_ends_on', 'left_on', 'status', 'exit_reason', 'gender', 'date_of_birth',
     'highest_qualification', 'specialization', 'prior_experience_years', 'address',
-    'emergency_contact_name', 'emergency_contact_phone',
+    'emergency_contact_name', 'emergency_contact_phone', 'max_weekly_hours', 'max_daily_hours',
 ])]
 class Employee extends TenantModel
 {
@@ -56,6 +58,8 @@ class Employee extends TenantModel
             'left_on' => 'date',
             'date_of_birth' => 'date',
             'prior_experience_years' => 'decimal:1',
+            'max_weekly_hours' => 'integer',
+            'max_daily_hours' => 'integer',
         ];
     }
 

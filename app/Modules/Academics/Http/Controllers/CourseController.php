@@ -2,6 +2,7 @@
 
 namespace App\Modules\Academics\Http\Controllers;
 
+use App\Models\User;
 use App\Modules\Academics\Authorization\AcademicsPermissions;
 use App\Modules\Academics\Enums\CourseType;
 use App\Modules\Academics\Enums\CurriculumStatus;
@@ -66,14 +67,21 @@ class CourseController extends Controller
     public function show(Course $course): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::View);
+        $this->inDepartment($course->department_id, AcademicsPermissions::View);
 
         return ApiResponse::data(AcademicsPresenter::course($course->load(['department', 'units.topics']), withSyllabus: true));
     }
 
+    /**
+     * Add a subject: `department_id, code, title, type (theory|lab|…), credits, lecture/tutorial/practical hours…`.
+     * HODs add subjects to their own department only.
+     */
     public function store(Request $request): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::CoursesManage);
-        $course = Course::query()->create($this->attributes($request->validate($this->rules())));
+        $attributes = $this->attributes($request->validate($this->rules()));
+        $this->inDepartment($attributes['department_id'] ?? null, AcademicsPermissions::CoursesManage);
+        $course = Course::query()->create($attributes);
 
         return ApiResponse::data(AcademicsPresenter::course($course->load(['department', 'units.topics']), withSyllabus: true), 201);
     }
@@ -81,7 +89,14 @@ class CourseController extends Controller
     public function update(Request $request, Course $course): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::CoursesManage);
-        $course->update($this->attributes($request->validate($this->rules($course))));
+        $this->inDepartment($course->department_id, AcademicsPermissions::CoursesManage);
+        $attributes = $this->attributes($request->validate($this->rules($course)));
+
+        if (array_key_exists('department_id', $attributes)) {
+            $this->inDepartment($attributes['department_id'], AcademicsPermissions::CoursesManage);
+        }
+
+        $course->update($attributes);
 
         return $this->show($course);
     }
@@ -89,8 +104,19 @@ class CourseController extends Controller
     public function destroy(Course $course): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::CoursesManage);
+        $this->inDepartment($course->department_id, AcademicsPermissions::CoursesManage);
 
         return ApiResponse::deleteUnlessUsed($course, ['offerings' => 'offerings', 'curriculumEntries' => 'curricula using it'], 'course');
+    }
+
+    /**
+     * @param  string|list<string>  $permissions
+     */
+    private function inDepartment(?int $departmentId, string|array $permissions): void
+    {
+        /** @var User $user */
+        $user = request()->user();
+        DepartmentScope::authorize($user, $permissions, $departmentId);
     }
 
     /**
@@ -99,6 +125,7 @@ class CourseController extends Controller
     public function syllabus(Request $request, Course $course): JsonResponse
     {
         Gate::authorize(AcademicsPermissions::CoursesManage);
+        $this->inDepartment($course->department_id, AcademicsPermissions::CoursesManage);
 
         $validated = $request->validate([
             'units' => ['present', 'array', 'max:20'],
